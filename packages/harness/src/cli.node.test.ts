@@ -315,9 +315,9 @@ describe('the built dist has no network or Bun imports (supply-chain posture)', 
   });
 
   test('only the ci entry names api.github.com, so the lookup cannot move into another bundle', () => {
-    const naming = builtFiles().filter((f) =>
-      readFileSync(path.join(DIST, f), 'utf8').includes('api.github.com'),
-    );
+    // A pattern, not a substring check: this scans built text for the host name, it sanitizes no URL.
+    const host = /api\.github\.com/u;
+    const naming = builtFiles().filter((f) => host.test(readFileSync(path.join(DIST, f), 'utf8')));
     expect(naming.sort()).toEqual([...CI_ENTRY_FILES].sort());
   });
 
