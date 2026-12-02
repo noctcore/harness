@@ -1,0 +1,233 @@
+{
+  "runs": [
+    {
+      "id": "2026-12-02",
+      "date": "2026-12-02",
+      "packages": [
+        { "name": "@noctcore/harness", "version": "0.9.0" },
+        { "name": "@noctcore/harness-mutation", "version": "0.2.0" }
+      ],
+      "entries": [
+        {
+          "kind": "new",
+          "packages": ["@noctcore/harness"],
+          "bump": "minor",
+          "summary": "Add `harness ci affected-base`, the ci helpers as a command a pipeline's first job runs before any install: `npx --yes --ignore-scripts @noctcore/harness@<exact> ci affected-base --workflow ci.yml`.",
+          "behaviourChange": null,
+          "actionNeeded": null,
+          "docs": null,
+          "body": "Add `harness ci affected-base`, the ci helpers as a command a pipeline's first job runs before any\ninstall: `npx --yes --ignore-scripts @noctcore/harness@<exact> ci affected-base --workflow ci.yml`.\nIt reads the event from the environment (falling back to the event payload), asks `api.github.com`\nfor the last successful push run with a timeout, and appends the `affectedEnvLines` to `GITHUB_ENV`\nand base, flag, commit-from and commit-to to `GITHUB_OUTPUT`. The workflow, the workspace roots and\nevery variable and output name come from flags. Every failure (no token, an HTTP error, a timeout,\nan unreachable sha) is a full run with the reason printed and exit 0. The command is its own bundle,\nloaded only for `ci`, so the runner and every library subpath still make no network call; the\nsupply-chain test now scans every built file, shared chunks included.",
+          "pr": 44,
+          "issues": [35],
+          "commit": "e4bf44db49e69fbdca1a1c910749866bd09500fa"
+        },
+        {
+          "kind": "new",
+          "packages": ["@noctcore/harness-mutation"],
+          "bump": "minor",
+          "summary": "Stop Stryker's whole process tree on a signal, and make ledger review dates visible to the due-date scan.",
+          "behaviourChange": null,
+          "actionNeeded": null,
+          "docs": null,
+          "body": "- An interrupt (SIGINT, SIGTERM or SIGHUP) now ends everything Stryker started, not only Stryker:\n  the child leads its own process group on POSIX, which is signalled and then waited for (SIGKILL\n  after a 5 second grace period), and on Windows `taskkill /pid <pid> /t /f` ends the tree after the\n  grace period. The run is a blocked verdict, `<checkId>: blocked (interrupted by SIGINT)`\n  (`verdict.interrupted` names the signal). `finishVerdict(checkId, verdict, { exitOnInterrupt: true })`\n  exits 128 plus the signal number instead of 2. A Stryker that ended on its own has its leftover\n  workers stopped too. `spawnStryker` takes an options object (`spawn`, `host`, `signals`, `graceMs`,\n  `note`) for tests, and the new `stopTree`, `killTreePlan` and `treeSpawnOptions` are exported.\n- `ledgerDueEntries(text, ledgerFile?)` turns a mutation ledger's text into due entries (`source`,\n  a `<file> <mutator> -> <replacement>` key, `due`) and problems, the same shape as the harness\n  `collectDueEntries` result. A malformed entry or an unreadable ledger is reported, never skipped.",
+          "pr": 45,
+          "issues": [28, 29],
+          "commit": "b9efb07f7da50a6025ed0aa1a213e9e4c74310ca"
+        },
+        {
+          "kind": "new",
+          "packages": ["@noctcore/harness"],
+          "bump": "minor",
+          "summary": "Add `harness precompress <dir> [--never <path>...] [--min-length n] [--check]` for image build steps: it writes the `.br` copies like `precompressDir`, or with `--check` reports missing and stale ones, and exits 1 when nothing is eligible.",
+          "behaviourChange": null,
+          "actionNeeded": null,
+          "docs": null,
+          "body": "Add `harness precompress <dir> [--never <path>...] [--min-length n] [--check]` for image build\nsteps: it writes the `.br` copies like `precompressDir`, or with `--check` reports missing and stale\nones, and exits 1 when nothing is eligible. `parseServedEncoding` now accepts `precompress` options\nand carries them on the encoding, so `servedSize`, `loadWebBuild`, `precompressedBody`,\n`precompressDir` and `checkPrecompressed` share one serving profile and a file in `never` never\ntakes the brotli branch. Existing signatures keep working.",
+          "pr": 43,
+          "issues": [31, 32],
+          "commit": "19160e7b022490a95f3a304dc178304fc4cdf216"
+        },
+        {
+          "kind": "fix",
+          "packages": ["@noctcore/harness"],
+          "bump": "patch",
+          "summary": "`affectedBaseFrom` quotes each changed path it names in a full-run reason as a JSON string, so a file name with a newline (a fork's pull request can add one) cannot start a new log line that a CI runner reads as a workflow command.",
+          "behaviourChange": null,
+          "actionNeeded": null,
+          "docs": null,
+          "body": "`affectedBaseFrom` quotes each changed path it names in a full-run reason as a JSON string, so a\nfile name with a newline (a fork's pull request can add one) cannot start a new log line that a CI\nrunner reads as a workflow command. `harness ci affected-base` also escapes any CR or LF in a\nprinted line, and refuses a `GITHUB_REPOSITORY` with a `.` or `..` segment, which would point the\ntoken-bearing request at another API path.",
+          "pr": 44,
+          "issues": [35],
+          "commit": "620893c8db6953ee2c59cf99ad0604e3c504bb31"
+        }
+      ]
+    },
+    {
+      "id": "2026-11-18.2",
+      "date": "2026-11-18",
+      "packages": [
+        { "name": "@noctcore/harness", "version": "0.8.0" },
+        { "name": "@noctcore/harness-mutation", "version": "0.1.0" }
+      ],
+      "entries": [
+        {
+          "kind": "new",
+          "packages": ["@noctcore/harness"],
+          "bump": "minor",
+          "summary": "Add the `@noctcore/harness/ci` subpath: three CI helpers as pure functions over injected git and GitHub lookups.",
+          "behaviourChange": null,
+          "actionNeeded": null,
+          "docs": null,
+          "body": "- `decideAffectedBase(input, deps, options)` (with `chooseBase` and `affectedBaseFrom`) picks the commit a run diffs against: a pull request's base, or on push the head of the last successful push run when it is an ancestor of HEAD. Every doubt is a full run, including a change outside a workspace under `workspaceRoots` (`apps` and `packages` by default). `headShaOfLatestRun` parses the GitHub list-workflow-runs response your repo fetches, and `affectedEnvLines` writes the `GITHUB_ENV` lines (`TURBO_SCM_BASE` and `TURBO_AFFECTED` by default).\n- `commitRange` decides which commits a run lints, and `runCommitlint` lints them with the commitlint command you pass, skipping exempt commits listed by full sha with a reason and their recorded message (`lintPlan`, `exemptionsFor`, `exemptionProblems`). A pull request never uses the exemption list.\n- `collectDueEntries`, `dueReport` and `formatDueReport` list dated ledger entries (`reviewBy` by default) and trivy `expired_at` dates due within 14 days and fail on those within 7, for a scheduled job whose wiring stays in your repo.\n- `nodeCiGitDeps`, `nodeIsWorkspace`, `nodeSpawnInherit` and `readDueSources` are the real I/O.\n\nNothing that already shipped changes behavior.",
+          "pr": 21,
+          "issues": [19],
+          "commit": "ce36f56e276db8e5add345dfbbdb2cae3f574cab"
+        },
+        {
+          "kind": "new",
+          "packages": ["@noctcore/harness-mutation"],
+          "bump": "minor",
+          "summary": "New package: a mutation-testing gate over Stryker (an optional peer dependency, never imported).",
+          "behaviourChange": null,
+          "actionNeeded": null,
+          "docs": null,
+          "body": "New package: a mutation-testing gate over Stryker (an optional peer dependency, never imported).\n`runMutation` runs a whole-package check held to a score baseline that may only rise (a drop past\nthe tolerance fails, a rise past the margin fails until recorded) or a changed-line check that fails\nany surviving mutant on the lines a branch changed. Accepted mutants go in a ledger with a reason\nand a review date, and an entry fails once that date has passed. `nodeMutationDeps` holds the real\nI/O and `finishVerdict` the verdict line and exit code. Every app-specific value is an option.",
+          "pr": 26,
+          "issues": [17],
+          "commit": "ed037316a6a8601fbaf5643fcd412bb7dad98858"
+        },
+        {
+          "kind": "new",
+          "packages": ["@noctcore/harness"],
+          "bump": "minor",
+          "summary": "Add the `@noctcore/harness/web-budget` subpath: web bundle budgets for a Vite build, as pure functions over injected file reads.",
+          "behaviourChange": null,
+          "actionNeeded": null,
+          "docs": null,
+          "body": "- `parseManifest` reads the Vite manifest defensively into a graph of script chunks: text that is not JSON, an entry without a `file`, a wrong field type, a path outside the build directory, a reference to an unlisted key and a manifest with no script chunk all throw; unknown fields are ignored.\n- `loadWebBuild` refuses a missing build, a missing manifest, a build older than its `sourceRoots` (skippable under CI) and a directory two builds wrote into, then weighs each file as served.\n- `checkRoutes` holds each route's cold weight (its shell plus the route) and its weight beyond the shell to baselines, with named shells for layout routes.\n- `parseFileBudgets` and `checkFileBudgets` hold file patterns and a route's own chunks (`ownChunks`, taken from the graph) to `\"<n> kB\"` limits; a pattern or route that names nothing fails.\n- `checkDynamicImports` reports `import()` calls that split nothing (`same-chunk`, `static`, `entry`, `loaded-with`), and fails a build that lists none unless told the app splits nothing.\n- `parseServedEncoding` and `servedSize` weigh a file the way an nginx configuration sends it (gzip level, length floor, types, `gzip_proxied`, `brotli_static`), failing closed on anything the model cannot read; includes and `types` locations it may accept are options.\n- `precompressDir` writes the `.br` copies `brotli_static` serves (old copies removed first), and `checkPrecompressed` checks them.\n- `runBudget` and `headroomFromArgv` run a budget script with prefixed output and an exit code; headroom only prints limits.\n\nNothing in the module writes or raises a limit, and it has no tolerance or override. Nothing that already shipped changes behavior.",
+          "pr": 25,
+          "issues": [18],
+          "commit": "aa097ff619d03023ee2f4d9f79faab972f8af081"
+        }
+      ]
+    },
+    {
+      "id": "2026-11-18",
+      "date": "2026-11-18",
+      "packages": [{ "name": "@noctcore/harness", "version": "0.7.0" }],
+      "entries": [
+        {
+          "kind": "new",
+          "packages": ["@noctcore/harness"],
+          "bump": "minor",
+          "summary": "Add hadolint, squawk and trivy to `@noctcore/harness/pinned-tools`, each with a default pin (`HADOLINT` 2.15.1, `SQUAWK` 2.67.0, `TRIVY` 0.75.0) that a repo can replace with its own through the `pin` option.",
+          "behaviourChange": null,
+          "actionNeeded": null,
+          "docs": null,
+          "body": "- `runHadolint(root, deps, options)` lints every Dockerfile git tracks plus the repo's canaries. It reads `.hadolint.yaml` strictly first (`failure-threshold: style`, pragmas off, at least one trusted registry, a reason for every ignored rule) and fails a `# hadolint` pragma before hadolint runs.\n- `runSquawk(root, deps, options)` lints every migration outside a sealed baseline plus the repo's canaries. The baseline (`selectMigrations`, `baselineSeal`, `squawkSha256`) is a ratchet by design: pinned by the sha256 of each file, it only loses members. Squawk directives, bare carriage returns and `standard_conforming_strings` fail before squawk runs, `.squawk.toml` may set only the keys the check knows, and `inspect` adds a repo's own checks of a migration's text.\n- `scanImages(images, deps, options)` scans `docker save` tarballs with trivy for advisories at or above a severity floor that have a fix, and for secrets, after an SBOM canary and a secret canary. `readTrivyIgnoreFile` holds every ignore entry to a statement and an expiry at most 14 days out.\n- `nodeHadolintDeps`, `nodeSquawkDeps`, `nodeTrivyScanDeps` and `nodeCapturedDeps` are the real I/O, and all of them take the `docker` option for another container CLI. `IImagePin` names a pin with an image; `ILinterPin` now extends it.\n\nNothing that already shipped changes behavior.",
+          "pr": 15,
+          "issues": [],
+          "commit": "1a7dfd9f31380afbbc493771772afa3df569a228"
+        }
+      ]
+    },
+    {
+      "id": "2026-11-17.4",
+      "date": "2026-11-17",
+      "packages": [{ "name": "@noctcore/harness", "version": "0.6.0" }],
+      "entries": [
+        {
+          "kind": "new",
+          "packages": ["@noctcore/harness"],
+          "bump": "minor",
+          "summary": "Read the manifest, the lint-meta registry and default-home baselines from `.noctcore/` instead of `.nightcore/`, a name left over from when the runner lived inside the Nightcore app.",
+          "behaviourChange": null,
+          "actionNeeded": null,
+          "docs": null,
+          "body": "Read the manifest, the lint-meta registry and default-home baselines from `.noctcore/` instead of `.nightcore/`, a name left over from when the runner lived inside the Nightcore app. `harness check` now reads `.noctcore/harness.json`, `lint-meta` and `catalog` look for `.noctcore/lint-meta/registry.{mts,ts,js}`, and `DEFAULT_BASELINE_DIR` is `.noctcore/lint-meta/baselines`.\n\nExisting repos keep working: when only the `.nightcore/` file exists, the runner reads it and prints one deprecation warning naming the new path. The fallback goes away in 1.0, so move the directory with `git mv .nightcore .noctcore`. When a file exists in both places the run fails with exit 1 and names both, instead of picking one silently. Paths passed explicitly (`--manifest`, `--registry`, `--out`, a `baselineDir`) are read as given.\n\nThe locations are now exported from the package root: `CONFIG_DIR`, `MANIFEST_RELATIVE_PATH`, `DEFAULT_REGISTRY_RELATIVE_PATHS`, plus `LEGACY_CONFIG_DIR`, `LEGACY_MANIFEST_RELATIVE_PATH`, `LEGACY_REGISTRY_RELATIVE_PATHS` and `LEGACY_BASELINE_DIR`.",
+          "pr": 13,
+          "issues": [],
+          "commit": "f8f03b55fc2c7527646c1ea73f971acab7605c2a"
+        }
+      ]
+    },
+    {
+      "id": "2026-11-17.3",
+      "date": "2026-11-17",
+      "packages": [{ "name": "@noctcore/harness", "version": "0.5.1" }],
+      "entries": [
+        {
+          "kind": "fix",
+          "packages": ["@noctcore/harness"],
+          "bump": "patch",
+          "summary": "Run the pinned image through the configured container CLI.",
+          "behaviourChange": null,
+          "actionNeeded": null,
+          "docs": null,
+          "body": "Run the pinned image through the configured container CLI. `nodeRunDeps({ docker })` named another CLI (such as `podman`) only for the daemon check, the image lookup and the pull, while `runLinter` and `runGitleaks` still spawned `docker`. The run now uses it too, `nodeGitleaksDeps` accepts the same `docker` option, and hand-built deps can set `dockerCommand`.",
+          "pr": 11,
+          "issues": [],
+          "commit": "2fbaf4238179b911e5b312bd0394ff0155659d7c"
+        }
+      ]
+    },
+    {
+      "id": "2026-11-17.2",
+      "date": "2026-11-17",
+      "packages": [{ "name": "@noctcore/harness", "version": "0.5.0" }],
+      "entries": [
+        {
+          "kind": "new",
+          "packages": ["@noctcore/harness"],
+          "bump": "minor",
+          "summary": "Add `@noctcore/harness/pinned-tools`: run a linter at exactly its pinned version, natively when the binary on `PATH` reports the pin, else through its image by digest, else blocked with exit 2 (a check that could not run is never a pass).",
+          "behaviourChange": null,
+          "actionNeeded": null,
+          "docs": null,
+          "body": "- `runLinter` with the default `ZIZMOR` and `ACTIONLINT` pins (actionlint needs `SHELLCHECK`) lints `.github/workflows`.\n- `runGitleaks` scans full history at the version CI installs (`pinnedGitleaksVersion` reads it from a workflow), falling back to `GITLEAKS_IMAGE` only when its tag names that version.\n- `fetchPinned` installs the pinned linux x64 or arm64 release assets in CI, refusing any whose sha256 or reported version is not the pin; `placeBinary` replaces an existing symlink instead of writing through it.\n- `nodeRunDeps`, `nodeGitleaksDeps` and `nodeFetchDeps` are the real I/O. `nodeFetchDeps` takes the `download` function from the caller, so the package still makes no network call.",
+          "pr": 4,
+          "issues": [],
+          "commit": "581615d3b4d7a36669348332afd92a18861f4864"
+        }
+      ]
+    },
+    {
+      "id": "2026-11-17",
+      "date": "2026-11-17",
+      "packages": [{ "name": "@noctcore/harness", "version": "0.4.0" }],
+      "entries": [
+        {
+          "kind": "new",
+          "packages": ["@noctcore/harness"],
+          "bump": "minor",
+          "summary": "Export `portableFileGlob` from the package root: the glob behind the runner's `ctx.glob`, for a repo whose own lint tooling builds its ctx.",
+          "behaviourChange": null,
+          "actionNeeded": null,
+          "docs": null,
+          "body": "Export `portableFileGlob` from the package root: the glob behind the runner's `ctx.glob`, for a repo whose own lint tooling builds its ctx. It follows Node's `fs.globSync` rules under both Node and Bun (whose `globSync` cannot see a dot-directory such as `.github`), returns files only, sorted, and throws on syntax it does not implement instead of matching nothing.",
+          "pr": 5,
+          "issues": [],
+          "commit": "ff01be1056869585bc539db5c50124fad05262c4"
+        },
+        {
+          "kind": "new",
+          "packages": ["@noctcore/harness"],
+          "bump": "minor",
+          "summary": "Add `@noctcore/harness/rules`: generic, configurable lint-meta rules a repo adds to its own registry next to its local ones. Six rules ship, each strict (`ciCritical`, no baseline):",
+          "behaviourChange": null,
+          "actionNeeded": null,
+          "docs": null,
+          "body": "- `lockfile-registry-resolutions`: every package in the pnpm lockfile resolves from the registry with a sha512 integrity hash.\n- `single-version-dependencies`: each listed package resolves to exactly one version.\n- `only-built-dependencies-have-scripts`: `onlyBuiltDependencies` and `ignoredBuiltDependencies` name exactly the installed packages with a build step.\n- `pnpm-patch-ledger`: every patched dependency has a ledger entry with a reason, an upstream link, a removal condition and a review date that has not passed.\n- `github-actions-secret-no-install`: a workflow job that can read a stored secret runs no package install.\n- `github-actions-security-no-cancel`: a security workflow never cancels a run.\n\nA config that would check nothing makes the factory throw, so the registry fails to load instead of passing quietly.\n\nCommonJS consumers now get the `.d.cts` declarations: each `exports` entry names its own `types` under `import` and `require`.",
+          "pr": 3,
+          "issues": [],
+          "commit": "2460341e8224f93819a956f1d0a7f3dafe7e87d9"
+        }
+      ]
+    }
+  ],
+  "summarised": {
+    "from": "0.1.0",
+    "to": "0.3.0",
+    "text": "0.1.0 was the first release of `@noctcore/harness`: the portable Structure-Lock runner (`npx @noctcore/harness check` runs the checks a repository's manifest declares in any CI), the `lint-meta` subcommand and the published `IMetaRule` contract.\n\n0.2.0 added `lint-meta --registry` and `check --manifest`, which point at a committed bundle and fail closed when the named file is missing, and loaded TypeScript rule registries through Node's own type stripping (Node 22.18 or later).\n\n0.3.0 added async lint-meta rules (`run`, `runAsync` or both) and the `catalog` command with `catalog --check`; `ctx.glob` returns files only, and under Bun a walker follows Node's glob rules.\n\nThese versions were released before changesets; their entries are in `packages/harness/CHANGELOG.md`."
+  }
+}
