@@ -70,6 +70,7 @@ node packages/harness/dist/cli.js --version   # the built CLI must run under pla
 | Unit and CLI tests under plain Node 22 | `test`, `test · windows` | `bun run test` (after a build) |
 | Line and function coverage floors (`bunfig.toml`) | `coverage floor` | `bun run test:coverage` |
 | A changeset on every package change | `changeset status` | `bun run changeset` |
+| Changesets in the entry format | `changeset status` | `bun run check:changesets` (after a build) |
 | CodeQL (security-extended) | `codeql · javascript-typescript` | CI only |
 | Dependency review (high severity, licence allowlist) | `dependency review` | CI only |
 
@@ -88,7 +89,9 @@ node packages/harness/dist/cli.js --version   # the built CLI must run under pla
 ## Changesets
 
 A pull request that changes `packages/harness` carries a changeset (`bun run changeset`) written for
-someone reading the changelog. On `0.x`, a change that can turn a green repo red (a new rule, a
+someone reading the changelog, in the entry format of [.changeset/README.md](.changeset/README.md):
+a one-line summary, then the optional `Behaviour change:`, `Action needed:` and `Docs:` paragraphs.
+`bun run check:changesets` (after a build) checks it. On `0.x`, a change that can turn a green repo red (a new rule, a
 stricter default, a moved pin) is a minor; a fix or a loosening is a patch. A change inside a
 package that releases nothing (tests, comments) uses `bun run changeset --empty`. Changes outside
 `packages/` (this file, the root README, CI, the docs site) need no changeset.

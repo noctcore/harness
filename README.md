@@ -133,10 +133,11 @@ the manifest, writing a rule, baselines and each rule's config.
 - **No network in the runner.** The runner reads only what is committed in the repo it checks: no
   telemetry, no rule fetching, no self-update. The one download in the pinned-tools subpath goes
   through a `download` function the consuming repo passes in, so its origin and timeout are
-  reviewed there. The one request, `harness ci affected-base` asking `api.github.com` for the last
-  green run, lives in its own bundle that only that command loads. A test scans every built file
-  for `http`, `https`, `net`, `dns` and `tls` imports and for any `fetch(` call outside that bundle,
-  and pins that bundle to `api.github.com` with a timeout.
+  reviewed there. The two commands that make requests, `harness ci affected-base` (the last green
+  run) and `harness release-notes` (PRs, issues and release dates for the notes, optional), each
+  live in their own bundle that only that command loads. A test scans every built file for `http`,
+  `https`, `net`, `dns` and `tls` imports and for any `fetch(` call outside those bundles, and pins
+  them to `api.github.com` (and npm's registry for the release step) with a timeout.
 - **Zero runtime dependencies.** `node:*` builtins only, so there is nothing to audit or pin. A
   TypeScript registry loads through Node's own type stripping (Node 22.18 or later), not a bundled
   transpiler.
