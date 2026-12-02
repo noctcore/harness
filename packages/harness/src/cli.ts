@@ -199,7 +199,7 @@ function parseArgs(argv: string[], cwd: string): ParsedArgs {
       out = arg.slice('--out='.length);
     } else if (arg === '--never') {
       const next = argv[i + 1];
-      if (next === undefined) missingValue.push(arg);
+      if (next === undefined || next.startsWith('--')) missingValue.push(arg);
       else {
         never.push(next);
         i += 1;
@@ -208,7 +208,7 @@ function parseArgs(argv: string[], cwd: string): ParsedArgs {
       never.push(arg.slice('--never='.length));
     } else if (arg === '--min-length') {
       const next = argv[i + 1];
-      if (next === undefined) missingValue.push(arg);
+      if (next === undefined || next.startsWith('--')) missingValue.push(arg);
       else {
         minLength = next;
         i += 1;

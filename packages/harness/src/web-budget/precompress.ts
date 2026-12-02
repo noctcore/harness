@@ -69,7 +69,9 @@ export function precompressOptionsOf(input: PrecompressInput = {}): IPrecompress
 }
 
 function isProfile(input: PrecompressInput): input is IServingProfile {
-  return 'precompress' in input;
+  // An encoding from parseServedEncoding omits `precompress` when none was given, but always
+  // carries the gzip fields; options never do.
+  return 'precompress' in input || ('gzip' in input && 'brotliStatic' in input);
 }
 
 /**

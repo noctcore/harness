@@ -443,6 +443,12 @@ describe('runCli: precompress', () => {
     expect(run(['precompress', 'dist', '--never']).code).toBe(2);
   });
 
+  test('a value that is another flag is a usage error, not a path', () => {
+    expect(run(['precompress', 'dist', '--never', '--check']).code).toBe(2);
+    expect(run(['precompress', 'dist', '--min-length', '--never', 'x']).code).toBe(2);
+    expect(exists('assets/a.js.br')).toBe(false);
+  });
+
   test('a path that is not a directory exits 1', () => {
     const r = run(['precompress', 'missing']);
     expect(r.code).toBe(1);

@@ -63,7 +63,7 @@ port of the in-process Rust runner in `apps/desktop/src-tauri/src/workflow/gaunt
 - `src/manifest.ts` — the port of `config.rs` (load + plan), pure over an injected `FileReader`.
 - `src/run.ts` — the port of `runner.rs` (full-run execute + `fixInstruction`), pure over an
   injected `SpawnFn`.
-- `src/cli.ts` — arg parse + subcommand dispatch (`check` [default], `lint-meta`, `catalog`, `precompress`, `--json`,
+- `src/cli.ts`: arg parse + subcommand dispatch (`check` [default], `lint-meta`, `catalog`, `precompress`, `--json`,
   `--dir`, `--registry`, `--out`, `--check`, `--help`, `--version`). `runCli(argv, io)` is pure over an injected `CliIO`; the
   module self-invokes only as the `harness` bin (a symlink-safe entry check). `check` stays
   synchronous; `lint-meta` and `catalog` are async (bounded dynamic import), so `runCli` returns

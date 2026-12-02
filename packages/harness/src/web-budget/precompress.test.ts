@@ -18,6 +18,7 @@ import {
   precompressedBody,
   rootRelative,
 } from './precompress.js';
+import { parseServedEncoding } from './served-encoding.js';
 
 /** Text a compressor can shrink, `length` bytes long. */
 function text(length: number): Buffer {
@@ -196,5 +197,32 @@ describe('a serving profile in place of options', () => {
     expect(precompressDir(dir, nodePrecompressDeps, { never: ['runtime.js'] }).written).toEqual([
       'a.js',
     ]);
+  });
+});
+
+describe('a real parsed encoding as the profile', () => {
+  const CONF =
+    'server {\n gzip on;\n gzip_types application/javascript;\n brotli_static on;\n location / {\n }\n}\n';
+  const plain = parseServedEncoding(CONF);
+  const withNever = parseServedEncoding(CONF, { precompress: { never: ['runtime.js'] } });
+  let dir = '';
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), 'encoding-'));
+    writeFileSync(join(dir, 'a.js'), text(4000));
+    writeFileSync(join(dir, 'runtime.js'), text(4000));
+  });
+  afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+  test('an encoding with no precompress options uses the defaults, not its own gzip fields', () => {
+    expect('precompress' in plain).toBe(false);
+    expect(precompressedBody('a.js', text(4000), plain)).not.toBeNull();
+    expect(precompressDir(dir, nodePrecompressDeps, plain).written).toEqual(['a.js', 'runtime.js']);
+    expect(checkPrecompressed(dir, nodePrecompressDeps, plain).problems).toEqual([]);
+  });
+
+  test('an encoding with precompress options uses them', () => {
+    expect(precompressedBody('runtime.js', text(4000), withNever)).toBeNull();
+    expect(precompressDir(dir, nodePrecompressDeps, withNever).written).toEqual(['a.js']);
+    expect(checkPrecompressed(dir, nodePrecompressDeps, withNever).problems).toEqual([]);
   });
 });
