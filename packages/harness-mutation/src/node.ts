@@ -152,10 +152,21 @@ export function spawnStryker(
         resolveExit();
       });
     });
+    // The stop's own timers and the signal listeners do not keep the event loop
+    // alive: once the direct child has exited, nothing would, and the process
+    // would end before the grace period's SIGKILL and before the run settles.
     const stop = (signal: NodeJS.Signals): Promise<boolean> => {
       const { pid } = child;
       if (pid === undefined) return Promise.resolve(true);
-      return stopTree({ pid, hasExited: () => exited, exited: exit }, signal, host, graceMs);
+      const hold = setInterval(() => {}, 1_000);
+      return stopTree(
+        { pid, hasExited: () => exited, exited: exit },
+        signal,
+        host,
+        graceMs,
+      ).finally(() => {
+        clearInterval(hold);
+      });
     };
     let interrupted: InterruptSignal | null = null;
     let settled = false;
@@ -199,7 +210,13 @@ export function spawnStryker(
     child.once('exit', () => {
       // Workers a Stryker that ended on its own left behind end with it.
       if (interrupted === null && host.platform !== 'win32' && child.pid !== undefined) {
-        if (host.groupAlive(child.pid)) void stop('SIGTERM');
+        if (host.groupAlive(child.pid)) {
+          stop('SIGTERM').catch((error: unknown) => {
+            note(
+              `could not stop what Stryker left behind: ${error instanceof Error ? error.message : String(error)}`,
+            );
+          });
+        }
       }
     });
     child.on('close', (code, signal) => {
