@@ -50,16 +50,20 @@ export type {
   IPrecompressDeps,
   IPrecompressOptions,
   IPrecompressRun,
+  IServingProfile,
+  PrecompressInput,
 } from './web-budget/precompress.js';
 export {
   BROTLI_QUALITY,
   BROTLI_SUFFIX,
   brotliBytes,
   checkPrecompressed,
+  mergePrecompress,
   PRECOMPRESS_MIN_LENGTH,
   PRECOMPRESS_TYPES,
   precompressDir,
   precompressedBody,
+  precompressOptionsOf,
 } from './web-budget/precompress.js';
 export type { IBudgetReport } from './web-budget/report.js';
 export { asKb, BYTES_PER_KB } from './web-budget/report.js';

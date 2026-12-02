@@ -168,3 +168,33 @@ describe('precompressDir and checkPrecompressed', () => {
     ]);
   });
 });
+
+describe('a serving profile in place of options', () => {
+  let dir = '';
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), 'profile-'));
+    writeFileSync(join(dir, 'a.js'), text(4000));
+    writeFileSync(join(dir, 'runtime.js'), text(4000));
+  });
+  afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+  const profile = { precompress: { never: ['runtime.js'] } };
+
+  test('precompressedBody honours the never list of a profile', () => {
+    expect(precompressedBody('runtime.js', text(4000), profile)).toBeNull();
+    expect(precompressedBody('a.js', text(4000), profile)).not.toBeNull();
+  });
+
+  test('precompressDir and checkPrecompressed honour it too', () => {
+    const run = precompressDir(dir, nodePrecompressDeps, profile);
+    expect(run.written).toEqual(['a.js']);
+    expect(existsSync(join(dir, 'runtime.js.br'))).toBe(false);
+    expect(checkPrecompressed(dir, nodePrecompressDeps, profile).problems).toEqual([]);
+  });
+
+  test('an options object with its own never still works', () => {
+    expect(precompressDir(dir, nodePrecompressDeps, { never: ['runtime.js'] }).written).toEqual([
+      'a.js',
+    ]);
+  });
+});

@@ -15,11 +15,13 @@ import { nginxStatements } from './nginx-conf.js';
 import {
   BROTLI_QUALITY,
   type IPrecompressOptions,
+  type IServingProfile,
+  mergePrecompress,
   precompressedBody,
   rootRelative,
 } from './precompress.js';
 
-export interface IServedEncoding {
+export interface IServedEncoding extends IServingProfile {
   /** `gzip on`. Off means every response goes out as it is on disk. */
   readonly gzip: boolean;
   /** `gzip_comp_level`. */
@@ -71,6 +73,13 @@ export interface IServedEncodingOptions {
   readonly typesLocations?: readonly string[];
   /** The Content-Type of each extension a budget weighs. Defaults to `SERVED_MIME_TYPES`. */
   readonly mimeTypes?: Readonly<Record<string, string>>;
+  /**
+   * The options the precompress step runs with (`never`, `minLength`, `types`).
+   * Carried on the returned encoding, so `servedSize`, `loadWebBuild` and the
+   * precompress functions weigh and write the same files without being told
+   * again. A file in `never` never takes the brotli branch.
+   */
+  readonly precompress?: IPrecompressOptions;
 }
 
 /** What a request looks like to the compression directives. */
@@ -281,6 +290,7 @@ export function parseServedEncoding(
       minLength === undefined ? DEFAULT_MIN_LENGTH : wholeNumber(minLength, 'gzip_min_length'),
     types: [...new Set([ALWAYS_COMPRESSED, ...(seen.get('gzip_types') ?? [])])],
     mimeTypes: options.mimeTypes ?? SERVED_MIME_TYPES,
+    ...(options.precompress === undefined ? {} : { precompress: options.precompress }),
   };
 }
 
@@ -335,7 +345,9 @@ export function servedVary(encoding: IServedEncoding, file: string, body: Buffer
 /**
  * What a client downloads for one file of the build: the `.br` copy when it
  * accepts br and the build holds one (as `precompressDir` with the same
- * `precompress` options writes it), else gzip when the filter takes the file,
+ * `precompress` options writes it; the encoding's own, from
+ * `parseServedEncoding`, apply unless `precompress` overrides them, and its
+ * `never` always holds), else gzip when the filter takes the file,
  * else the file as it is. A client that accepts br is never gzipped while
  * brotli_static is in force for the file, so a file with no copy reaches it as
  * it is.
@@ -348,7 +360,11 @@ export function servedSize(
   precompress: IPrecompressOptions = {},
 ): IServedSize {
   if (request.acceptsBrotli && brotliInForce(encoding, file)) {
-    const precompressed = precompressedBody(file, body, precompress);
+    const precompressed = precompressedBody(
+      file,
+      body,
+      mergePrecompress(encoding.precompress, precompress),
+    );
     return precompressed === null
       ? { bytes: body.length, encoding: 'identity' }
       : { bytes: precompressed.length, encoding: 'br' };

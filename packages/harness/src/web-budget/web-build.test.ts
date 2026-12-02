@@ -300,3 +300,21 @@ describe('nodeReadText', () => {
     expect(() => nodeReadText(root)).toThrow();
   });
 });
+
+describe('loadWebBuild with a serving profile', () => {
+  const BROTLI_CONF =
+    'server {\n    gzip on;\n    gzip_proxied any;\n    brotli_static on;\n    gzip_types application/javascript text/css;\n}\n';
+
+  test('weighs a file in the profile never list as it is, with no weigh.precompress', () => {
+    const dist = join(root, 'profile', 'dist');
+    mkdirSync(join(root, 'profile'), { recursive: true });
+    const built = app('profile');
+    expect(built).toBe(dist);
+    const encoding = parseServedEncoding(BROTLI_CONF, {
+      precompress: { never: ['assets/home-d.js'] },
+    });
+    const build = loadWebBuild({ distDir: dist, weigh: { encoding } }, nodeWebBuildDeps);
+    expect(build.sizeOf('assets/home-d.js')).toBe(1000);
+    expect(build.sizeOf('assets/index-a.js')).toBeLessThan(3000);
+  });
+});

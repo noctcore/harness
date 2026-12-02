@@ -50,6 +50,41 @@ export interface IPrecompressOptions {
   readonly never?: readonly string[];
 }
 
+/**
+ * One serving profile: the precompress options carried next to the encoding
+ * that serves the files (`IServedEncoding` extends it). Every function that
+ * takes `IPrecompressOptions` takes this too, so the `never` list that keeps a
+ * file out of the brotli branch is written once.
+ */
+export interface IServingProfile {
+  readonly precompress?: IPrecompressOptions;
+}
+
+/** The precompress options as passed, or the ones a serving profile carries. */
+export type PrecompressInput = IPrecompressOptions | IServingProfile;
+
+/** The options a `PrecompressInput` stands for. */
+export function precompressOptionsOf(input: PrecompressInput = {}): IPrecompressOptions {
+  return isProfile(input) ? (input.precompress ?? {}) : input;
+}
+
+function isProfile(input: PrecompressInput): input is IServingProfile {
+  return 'precompress' in input;
+}
+
+/**
+ * `explicit` laid over the options a profile carries: an explicit field wins,
+ * except `never`, which is the union of both, so a file the profile keeps out
+ * of brotli stays out at every call site.
+ */
+export function mergePrecompress(
+  profile: IPrecompressOptions | undefined,
+  explicit: IPrecompressOptions,
+): IPrecompressOptions {
+  if (profile === undefined) return explicit;
+  return { ...profile, ...explicit, never: [...(profile.never ?? []), ...(explicit.never ?? [])] };
+}
+
 /** The I/O `precompressDir` and `checkPrecompressed` need, over paths under `dir` with `/` separators. */
 export interface IPrecompressDeps {
   /** Every file under `dir`, at any depth. */
@@ -95,8 +130,9 @@ export function brotliBytes(body: Buffer): Buffer {
 export function precompressedBody(
   file: string,
   body: Buffer,
-  options: IPrecompressOptions = {},
+  input: PrecompressInput = {},
 ): Buffer | null {
+  const options = precompressOptionsOf(input);
   const relativePath = rootRelative(file);
   const types = options.types ?? PRECOMPRESS_TYPES;
   if (!Object.hasOwn(types, extensionOf(relativePath))) return null;
@@ -120,7 +156,7 @@ function sortedFiles(deps: IPrecompressDeps, dir: string): string[] {
 export function precompressDir(
   dir: string,
   deps: IPrecompressDeps,
-  options: IPrecompressOptions = {},
+  options: PrecompressInput = {},
 ): IPrecompressRun {
   const removed: string[] = [];
   for (const file of sortedFiles(deps, dir)) {
@@ -156,7 +192,7 @@ function decodes(copy: Buffer, body: Buffer): boolean {
 export function checkPrecompressed(
   dir: string,
   deps: Pick<IPrecompressDeps, 'listFiles' | 'readFile'>,
-  options: IPrecompressOptions = {},
+  options: PrecompressInput = {},
 ): IBudgetReport {
   const files = deps.listFiles(dir).map(rootRelative).sort();
   const present = new Set(files);

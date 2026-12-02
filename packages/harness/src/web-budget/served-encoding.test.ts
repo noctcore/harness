@@ -449,3 +449,54 @@ describe('describeEncoding', () => {
     expect(describeEncoding(parseServedEncoding(server('gzip off;')))).toBe('no compression');
   });
 });
+
+describe('one serving profile', () => {
+  const BR_CONF = server(
+    'gzip on;\ngzip_proxied any;\nbrotli_static on;\ngzip_types application/javascript;',
+  );
+  const browser = { viaProxy: false, acceptsBrotli: true };
+
+  test('parseServedEncoding carries the precompress options on the encoding', () => {
+    const precompress = { never: ['runtime.js'], minLength: 100 };
+    expect(parseServedEncoding(BR_CONF, { precompress }).precompress).toEqual(precompress);
+    expect(parseServedEncoding(BR_CONF).precompress).toBeUndefined();
+  });
+
+  test('servedSize never takes the brotli branch for a file in never, with no extra argument', () => {
+    const profile = parseServedEncoding(BR_CONF, { precompress: { never: ['runtime.js'] } });
+    expect(servedSize(profile, 'runtime.js', script(4000), browser)).toEqual({
+      bytes: 4000,
+      encoding: 'identity',
+    });
+    expect(servedSize(profile, 'a.js', script(4000), browser).encoding).toBe('br');
+  });
+
+  test('servedSize applies the profile minLength and types by default', () => {
+    const profile = parseServedEncoding(BR_CONF, { precompress: { minLength: 5000 } });
+    expect(servedSize(profile, 'a.js', script(4000), browser).encoding).toBe('identity');
+    const noJs = parseServedEncoding(BR_CONF, { precompress: { types: { css: 'text/css' } } });
+    expect(servedSize(noJs, 'a.js', script(4000), browser).encoding).toBe('identity');
+  });
+
+  test('an explicit precompress argument cannot lift a never the profile holds', () => {
+    const profile = parseServedEncoding(BR_CONF, { precompress: { never: ['runtime.js'] } });
+    expect(servedSize(profile, 'runtime.js', script(4000), browser, {}).encoding).toBe('identity');
+    expect(
+      servedSize(profile, 'runtime.js', script(4000), browser, { never: ['other.js'] }).encoding,
+    ).toBe('identity');
+    expect(
+      servedSize(profile, 'other.js', script(4000), browser, { never: ['other.js'] }).encoding,
+    ).toBe('identity');
+  });
+
+  test('an explicit argument still overrides the profile minLength', () => {
+    const profile = parseServedEncoding(BR_CONF, { precompress: { minLength: 5000 } });
+    expect(servedSize(profile, 'a.js', script(4000), browser, { minLength: 20 }).encoding).toBe(
+      'br',
+    );
+  });
+
+  test('a profile without precompress options keeps the old signatures working', () => {
+    expect(servedSize(GZIP_6, 'a.js', script(4000)).encoding).toBe('gzip');
+  });
+});
