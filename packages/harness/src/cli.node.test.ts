@@ -314,6 +314,13 @@ describe('the built dist has no network or Bun imports (supply-chain posture)', 
     }
   });
 
+  test('only the ci entry names api.github.com, so the lookup cannot move into another bundle', () => {
+    const naming = builtFiles().filter((f) =>
+      readFileSync(path.join(DIST, f), 'utf8').includes('api.github.com'),
+    );
+    expect(naming.sort()).toEqual([...CI_ENTRY_FILES].sort());
+  });
+
   test('the runner never bundles the ci entry: it imports it by a computed specifier, on demand', () => {
     for (const file of ['cli.js', 'cli.cjs']) {
       const body = readFileSync(path.join(DIST, file), 'utf8');
