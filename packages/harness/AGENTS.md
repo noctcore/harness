@@ -63,7 +63,7 @@ port of the in-process Rust runner in `apps/desktop/src-tauri/src/workflow/gaunt
 - `src/manifest.ts` — the port of `config.rs` (load + plan), pure over an injected `FileReader`.
 - `src/run.ts` — the port of `runner.rs` (full-run execute + `fixInstruction`), pure over an
   injected `SpawnFn`.
-- `src/cli.ts` — arg parse + subcommand dispatch (`check` [default], `lint-meta`, `catalog`, `--json`,
+- `src/cli.ts` — arg parse + subcommand dispatch (`check` [default], `lint-meta`, `catalog`, `precompress`, `--json`,
   `--dir`, `--registry`, `--out`, `--check`, `--help`, `--version`). `runCli(argv, io)` is pure over an injected `CliIO`; the
   module self-invokes only as the `harness` bin (a symlink-safe entry check). `check` stays
   synchronous; `lint-meta` and `catalog` are async (bounded dynamic import), so `runCli` returns
@@ -103,7 +103,8 @@ port of the in-process Rust runner in `apps/desktop/src-tauri/src/workflow/gaunt
   defensive Vite manifest reader and chunk graph (`build-graph.ts`), route baselines
   (`route-budget.ts`), file budgets and a route's own chunks (`file-budget.ts`), dead dynamic
   imports (`dead-dynamic-imports.ts`), the nginx model (`nginx-conf.ts`, `served-encoding.ts`, fails
-  closed on anything it cannot read), the brotli copies (`precompress.ts`), source freshness
+  closed on anything it cannot read), the brotli copies (`precompress.ts`; its options ride on the
+  encoding as one serving profile, `harness precompress` is the CLI over it), source freshness
   (`freshness.ts`), the build loader (`web-build.ts`) and the script runner (`run-budget.ts`). Pure
   over injected deps; `node.ts` holds the real ones. Limits, paths and the server configuration are
   the consumer's. Nothing here writes or raises a limit: do not add a tolerance, override or update

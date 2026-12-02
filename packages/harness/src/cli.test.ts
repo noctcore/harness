@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
@@ -366,5 +366,92 @@ describe('nodeIO writers', () => {
   });
   test('an unknown command through the real nodeIO exits 2', () => {
     expect(runCli(['definitely-not-a-command'], nodeIO())).toBe(2);
+  });
+});
+
+describe('runCli: precompress', () => {
+  let dir = '';
+  beforeEach(() => {
+    dir = mkdtempSync(path.join(tmpdir(), 'precompress-cli-'));
+    mkdirSync(path.join(dir, 'dist', 'assets'), { recursive: true });
+    const body = 'export const value = "a row of the module";\n'.repeat(200);
+    writeFileSync(path.join(dir, 'dist', 'assets', 'a.js'), body);
+    writeFileSync(path.join(dir, 'dist', 'config.js'), body);
+    writeFileSync(path.join(dir, 'dist', 'logo.png'), 'not text');
+  });
+  afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+  const exists = (rel: string): boolean => existsSync(path.join(dir, 'dist', rel));
+  const run = (argv: string[]): { code: number; out: string[]; err: string[] } => {
+    const h = harness({ cwd: dir });
+    return { code: runCli(argv, h.io) as number, out: h.out, err: h.err };
+  };
+
+  test('writes the .br copies precompressDir writes, and reports them', () => {
+    const r = run(['precompress', 'dist']);
+    expect(r.code).toBe(0);
+    expect(exists('assets/a.js.br')).toBe(true);
+    expect(exists('config.js.br')).toBe(true);
+    expect(exists('logo.png.br')).toBe(false);
+    expect(r.out.join('\n')).toMatch(/wrote 2 \.br files/u);
+  });
+
+  test('--never keeps the listed paths out, repeated and with the = form', () => {
+    const r = run(['precompress', 'dist', '--never', 'config.js']);
+    expect(r.code).toBe(0);
+    expect(exists('config.js.br')).toBe(false);
+    expect(exists('assets/a.js.br')).toBe(true);
+    expect(run(['precompress', 'dist', '--never=config.js', '--never', 'assets/a.js']).code).toBe(
+      1,
+    );
+  });
+
+  test('exits 1 when nothing is eligible', () => {
+    const r = run(['precompress', 'dist', '--min-length', '999999']);
+    expect(r.code).toBe(1);
+    expect(r.err.join('\n')).toMatch(/nothing to compress/u);
+  });
+
+  test('--check writes nothing and reports a missing copy', () => {
+    const r = run(['precompress', 'dist', '--check']);
+    expect(r.code).toBe(1);
+    expect(exists('assets/a.js.br')).toBe(false);
+    expect(r.err.join('\n')).toMatch(/a\.js\.br is missing/u);
+  });
+
+  test('--check reports a stale copy and passes on a fresh one', () => {
+    expect(run(['precompress', 'dist']).code).toBe(0);
+    expect(run(['precompress', 'dist', '--check']).code).toBe(0);
+    writeFileSync(path.join(dir, 'dist', 'assets', 'a.js'), 'export const changed = 1;'.repeat(50));
+    const stale = run(['precompress', 'dist', '--check']);
+    expect(stale.code).toBe(1);
+    expect(stale.err.join('\n')).toMatch(/does not decode/u);
+  });
+
+  test('--check honours --never: a copy for a never file is stale', () => {
+    expect(run(['precompress', 'dist']).code).toBe(0);
+    const r = run(['precompress', 'dist', '--check', '--never', 'config.js']);
+    expect(r.code).toBe(1);
+    expect(r.err.join('\n')).toMatch(/config\.js\.br stands for a file/u);
+  });
+
+  test('a usage error exits 2: no directory, two directories, a bad --min-length, a missing value', () => {
+    expect(run(['precompress']).code).toBe(2);
+    expect(run(['precompress', 'dist', 'other']).code).toBe(2);
+    expect(run(['precompress', 'dist', '--min-length', 'abc']).code).toBe(2);
+    expect(run(['precompress', 'dist', '--min-length']).code).toBe(2);
+    expect(run(['precompress', 'dist', '--never']).code).toBe(2);
+  });
+
+  test('a path that is not a directory exits 1', () => {
+    const r = run(['precompress', 'missing']);
+    expect(r.code).toBe(1);
+    expect(r.err.join('\n')).toMatch(/is not a directory/u);
+    expect(run(['precompress', path.join('dist', 'config.js')]).code).toBe(1);
+  });
+
+  test('--help lists the command', () => {
+    const r = run(['--help']);
+    expect(r.out.join('\n')).toMatch(/harness precompress <dir>/u);
   });
 });

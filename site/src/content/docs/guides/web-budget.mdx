@@ -140,7 +140,14 @@ It fails closed. These throw, each with what to do:
 - `brotli_static` in a location other than an exact match set `off`.
 
 Content types come from `mimeTypes` (`css`, `html` and `js` by default); weighing a kind of file it
-has no type for throws. Without nginx, weigh with `weigh: 'gzip' | 'brotli' | 'raw'`.
+has no type for throws.
+
+The precompress options travel with the encoding: pass `precompress: { never, minLength, types }`
+to `parseServedEncoding` and the returned encoding carries them, so `servedSize` and `loadWebBuild`
+weigh the same files `precompressDir` writes. A file in `never` never takes the brotli branch, at
+any call site: an explicit `precompress` argument to `servedSize` overrides `minLength` and `types`
+but only adds to `never`. `precompressDir`, `checkPrecompressed` and `precompressedBody` accept the
+encoding itself in place of options. Without nginx, weigh with `weigh: 'gzip' | 'brotli' | 'raw'`.
 
 ## Precompress
 
@@ -152,6 +159,17 @@ default), it is not in `never`, it is at least `minLength` bytes (20, nginx's de
 at quality 11 makes it smaller. `checkPrecompressed` writes nothing: it fails on a missing copy, a
 copy that does not decode to its file, a copy whose file is gone or gets none, and a directory where
 nothing gets a copy.
+
+An image build step that runs without your scripts calls the CLI instead:
+
+```sh
+npx @noctcore/harness precompress apps/web/dist --never config.js --never internal/page.html
+npx @noctcore/harness precompress apps/web/dist --never config.js --check
+```
+
+The first writes the same files as `precompressDir` and exits 1 when nothing is eligible. The
+second writes nothing and exits 1 on a missing, stale or orphaned copy. Use the same `--never` and
+`--min-length` as the profile the budgets weigh.
 
 ## API
 

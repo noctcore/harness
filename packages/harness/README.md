@@ -24,6 +24,7 @@ machine-readable result to stdout instead.
 harness [check] [--dir <path>] [--manifest <path>] [--json] [--version] [--help]
 harness lint-meta [--dir <path>] [--registry <path>]
 harness catalog [--dir <path>] [--registry <path>] [--out <path>] [--check]
+harness precompress <dir> [--never <path>...] [--min-length <n>] [--check]
 ```
 
 ## Sync and async rules
@@ -196,8 +197,8 @@ process.exit(
 | `checkRoutes(graph, sizeOf, budget, headroom)`, `unbuilt` | Each route's cold weight (shell plus route) and weight beyond its shell against its baselines; named shells via `shells`. |
 | `parseFileBudgets(json)`, `checkFileBudgets(...)`, `matchFiles`, `ownChunks` | `{ name, path or route, limit: "<n> kB" }` budgets over file patterns or a route's own chunks; a pattern or route that names nothing fails. |
 | `checkDynamicImports(graph, options)`, `findDeadDynamicImports`, `describeDeadImport`, `countDynamicImports` | `import()` calls whose target is already loaded (`same-chunk`, `static`, `entry`, `loaded-with`); a build with none fails unless `requireDynamicImports: false`. |
-| `parseServedEncoding(conf, options)`, `servedSize`, `servedVary`, `servedCompressible`, `servedMimeType`, `describeEncoding`, `nginxStatements` | The nginx gzip and `brotli_static` model; fails closed on a directive, include or `types` block it has no model for. |
-| `precompressDir(dir, deps, options)`, `checkPrecompressed`, `precompressedBody`, `brotliBytes` | Write the `.br` copies (old ones removed first) and check them: missing, not decoding to the file, or standing for no file. |
+| `parseServedEncoding(conf, options)` (with `precompress: { never, minLength, types }`, carried on the encoding so `servedSize` and `loadWebBuild` use it), `servedSize`, `servedVary`, `servedCompressible`, `servedMimeType`, `describeEncoding`, `nginxStatements` | The nginx gzip and `brotli_static` model; fails closed on a directive, include or `types` block it has no model for. |
+| `precompressDir(dir, deps, options)`, `checkPrecompressed`, `precompressedBody`, `brotliBytes` | Write the `.br` copies (old ones removed first) and check them: missing, not decoding to the file, or standing for no file. `options` is the precompress options or a serving profile (an encoding from `parseServedEncoding`). The same step is `harness precompress <dir>` for an image build. |
 | `runBudget(name, io, load, check)`, `headroomFromArgv(argv)`, `asKb` | Run a budget script with prefixed output and exit code 0 or 1; `--headroom` only prints limits. |
 | `nodeWebBuildDeps`, `nodePrecompressDeps`, `nodeNewestMtime`, `nodeReadText` | The real I/O. |
 

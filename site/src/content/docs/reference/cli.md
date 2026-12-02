@@ -10,6 +10,8 @@ or `npx --yes @noctcore/harness@<version>` when it is not.
 harness [check] [options]      Run the checks declared in .noctcore/harness.json
 harness lint-meta [options]    Run the portable lint-meta rules from the enumerated registry
 harness catalog [options]      Write the registry's rule catalog (Markdown), or --check it
+harness precompress <dir> [options]
+                               Write the .br copies a server's brotli_static sends, or --check them
 ```
 
 `check` is the default command, so `npx harness` alone runs the checks.
@@ -22,7 +24,9 @@ harness catalog [options]      Write the registry's rule catalog (Markdown), or 
 | `--manifest <path>` | `check` | The manifest to read, relative to `--dir`. Default `.noctcore/harness.json`. A named manifest that is missing or unparseable fails the run. |
 | `--registry <path>` | `lint-meta`, `catalog` | The registry to load, relative to `--dir`. Default: the first of `.noctcore/lint-meta/registry.mts`, `.ts`, `.js` that exists. A named registry that is missing fails the run. |
 | `--out <path>` | `catalog` | The catalog file, relative to `--dir`. Default `RULES.md` beside the registry. |
-| `--check` | `catalog` | Write nothing; exit 1 with a diff when the committed catalog is stale or missing. |
+| `--check` | `catalog`, `precompress` | `catalog`: write nothing; exit 1 with a diff when the committed catalog is stale or missing. `precompress`: write nothing; exit 1 when a `.br` copy is missing, does not decode to its file or stands for nothing, or when no file is eligible. |
+| `--never <path>` | `precompress` | A path under `<dir>` that never gets a copy (a file the server rewrites at start). Repeatable. |
+| `--min-length <n>` | `precompress` | Files shorter than `n` bytes get no copy. Default 20, nginx's default `gzip_min_length`. |
 | `--json` | `check` | Print the result as one JSON document on stdout; the command echo moves to stderr. |
 | `--version`, `-v` | | Print the runner version. |
 | `--help`, `-h` | | Print the help. |
@@ -38,8 +42,8 @@ deprecation warning on stderr, and fail the run when both exist. See
 | Code | Meaning |
 |---|---|
 | `0` | Every check or rule passed, or nothing is configured to enforce. |
-| `1` | A check failed, a rule reported a critical violation or threw, a manifest or registry named with a flag was unusable, a default file exists under both `.noctcore/` and `.nightcore/`, the manifest requires a newer runner, or `catalog --check` found the catalog stale. |
-| `2` | A usage error, such as an unknown command. |
+| `1` | A check failed, a rule reported a critical violation or threw, a manifest or registry named with a flag was unusable, a default file exists under both `.noctcore/` and `.nightcore/`, the manifest requires a newer runner, `catalog --check` found the catalog stale, or `precompress` had nothing to write or its `--check` found a problem. |
+| `2` | A usage error, such as an unknown command, `precompress` without a directory, or a `--min-length` that is not a whole number. |
 
 Scripts built on `@noctcore/harness/pinned-tools` use their own codes through `exitCodeFor`: `0`
 passed, `1` failed, `2` blocked. See [Pinned tools](/harness/guides/pinned-tools/#routes-and-verdicts).

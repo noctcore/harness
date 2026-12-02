@@ -39,6 +39,13 @@ import {
   legacyPathWarning,
 } from './paths.js';
 import { emptyPass, fixInstruction, runChecks, type SpawnFn } from './run.js';
+import { nodePrecompressDeps } from './web-budget/node.js';
+import {
+  checkPrecompressed,
+  type IPrecompressDeps,
+  type IPrecompressOptions,
+  precompressDir,
+} from './web-budget/precompress.js';
 
 /** The side-effecting surface `runCli` depends on — real or faked in tests. */
 export interface CliIO {
@@ -58,6 +65,8 @@ export interface CliIO {
    * back to {@link writeFileNode} when this is absent.
    */
   write?: (absolutePath: string, content: string) => void;
+  /** The file system `precompress` lists, reads and writes; falls back to the real one. */
+  precompress?: IPrecompressDeps;
 }
 
 /** The real writer: create the parent directory, then write UTF-8. */
@@ -72,6 +81,8 @@ Usage:
   harness [check] [options]      Run the checks declared in ${MANIFEST_RELATIVE_PATH}
   harness lint-meta [options]    Run the portable lint-meta rules from the enumerated registry
   harness catalog [options]      Write the registry's rule catalog (Markdown), or --check it
+  harness precompress <dir> [options]
+                                 Write the .br copies a server's brotli_static sends, or --check them
 
 Options:
   --dir <path>        Target directory to operate in (default: current directory)
@@ -87,15 +98,19 @@ Options:
   --out <path>        catalog only: the catalog file, relative to --dir
                       (default: ${DEFAULT_CATALOG_BASENAME} beside the registry). Text outside the
                       generated markers is kept.
-  --check             catalog only: write nothing; exit 1 and print a diff when the
-                      committed catalog is stale or missing (the gate mode)
+  --check             catalog: write nothing; exit 1 and print a diff when the
+                      committed catalog is stale or missing (the gate mode).
+                      precompress: write nothing; exit 1 when a copy is missing, stale
+                      or stands for nothing, or when no file is eligible
+  --never <path>      precompress only: a path under <dir> that never gets a copy (repeatable)
+  --min-length <n>    precompress only: files shorter than n bytes get no copy (default: 20)
   --json              check only: emit the machine-readable result to stdout instead of a summary
   --version           Print the runner version and exit
   --help              Print this help and exit
 
 Exit codes:
   0  every check/rule passed (or nothing is configured to enforce)
-  1  a check failed, a rule reported a critical violation or threw, an explicitly named manifest/registry was unusable, a default manifest/registry exists under both .noctcore/ and .nightcore/, the manifest requires a newer runner, or (catalog --check) the catalog is stale
+  1  a check failed, precompress had nothing to write or its --check found a problem, a rule reported a critical violation or threw, an explicitly named manifest/registry was unusable, a default manifest/registry exists under both .noctcore/ and .nightcore/, the manifest requires a newer runner, or (catalog --check) the catalog is stale
   2  a usage error`;
 
 interface ParsedArgs {
@@ -109,6 +124,14 @@ interface ParsedArgs {
   out: string | undefined;
   /** catalog: compare instead of write. */
   checkOnly: boolean;
+  /** precompress: the arguments after the command, the directory first. */
+  positionals: string[];
+  /** precompress: every `--never` value. */
+  never: string[];
+  /** precompress: the raw `--min-length` value. */
+  minLength: string | undefined;
+  /** The value flags the command line ended on, so they have no value. */
+  missingValue: string[];
   json: boolean;
   help: boolean;
   version: boolean;
@@ -123,6 +146,10 @@ function parseArgs(argv: string[], cwd: string): ParsedArgs {
   let registry: string | undefined;
   let out: string | undefined;
   let checkOnly = false;
+  const positionals: string[] = [];
+  const never: string[] = [];
+  let minLength: string | undefined;
+  const missingValue: string[] = [];
   let json = false;
   let help = false;
   let version = false;
@@ -170,9 +197,29 @@ function parseArgs(argv: string[], cwd: string): ParsedArgs {
       }
     } else if (arg.startsWith('--out=')) {
       out = arg.slice('--out='.length);
+    } else if (arg === '--never') {
+      const next = argv[i + 1];
+      if (next === undefined) missingValue.push(arg);
+      else {
+        never.push(next);
+        i += 1;
+      }
+    } else if (arg.startsWith('--never=')) {
+      never.push(arg.slice('--never='.length));
+    } else if (arg === '--min-length') {
+      const next = argv[i + 1];
+      if (next === undefined) missingValue.push(arg);
+      else {
+        minLength = next;
+        i += 1;
+      }
+    } else if (arg.startsWith('--min-length=')) {
+      minLength = arg.slice('--min-length='.length);
     } else if (!arg.startsWith('-') && !sawCommand) {
       command = arg;
       sawCommand = true;
+    } else if (!arg.startsWith('-')) {
+      positionals.push(arg);
     }
   }
 
@@ -183,6 +230,10 @@ function parseArgs(argv: string[], cwd: string): ParsedArgs {
     registry,
     out,
     checkOnly,
+    positionals,
+    never,
+    minLength,
+    missingValue,
     json,
     help,
     version,
@@ -457,6 +508,63 @@ async function runCatalog(parsed: ParsedArgs, io: CliIO): Promise<number> {
   return 0;
 }
 
+/** The precompress options the flags name, or the usage error they break. */
+function precompressOptions(parsed: ParsedArgs): IPrecompressOptions | string {
+  if (parsed.minLength === undefined) return { never: parsed.never };
+  if (!/^\d+$/u.test(parsed.minLength)) {
+    return `--min-length ${parsed.minLength} is not a whole number of bytes`;
+  }
+  return { never: parsed.never, minLength: Number(parsed.minLength) };
+}
+
+/**
+ * Run the `precompress` subcommand: write the `.br` copies a server's
+ * `brotli_static` sends under the directory (`precompressDir`), or with
+ * `--check` write nothing and report every copy that is missing, stale or
+ * stands for nothing. Nothing eligible exits 1 either way: a build with no
+ * compressible file is not the build it was meant to be. Usage errors exit 2.
+ */
+function runPrecompress(parsed: ParsedArgs, io: CliIO): number {
+  const [target, ...extra] = parsed.positionals;
+  const usage = 'usage: harness precompress <dir> [--never <path>...] [--min-length <n>] [--check]';
+  if (target === undefined || extra.length > 0 || parsed.missingValue.length > 0) {
+    if (parsed.missingValue.length > 0) {
+      io.stderr(`precompress: ${parsed.missingValue.join(', ')} needs a value`);
+    }
+    io.stderr(usage);
+    return 2;
+  }
+  const options = precompressOptions(parsed);
+  if (typeof options === 'string') {
+    io.stderr(`precompress: ${options}`);
+    return 2;
+  }
+  const dir = path.resolve(parsed.dir, target);
+  const deps = io.precompress ?? nodePrecompressDeps;
+  try {
+    deps.listFiles(dir);
+  } catch {
+    io.stderr(`precompress: ${dir} is not a directory`);
+    return 1;
+  }
+
+  if (parsed.checkOnly) {
+    const report = checkPrecompressed(dir, deps, options);
+    for (const line of report.lines) io.stdout(`precompress: ${line}`);
+    for (const problem of report.problems) io.stderr(`precompress: ${problem}`);
+    return report.problems.length === 0 ? 0 : 1;
+  }
+
+  const run = precompressDir(dir, deps, options);
+  if (run.written.length === 0) {
+    io.stderr(`precompress: nothing to compress under ${dir}`);
+    return 1;
+  }
+  const removed = run.removed.length > 0 ? ` (removed ${run.removed.length} that were there)` : '';
+  io.stdout(`precompress: wrote ${run.written.length} .br files under ${dir}${removed}`);
+  return 0;
+}
+
 /**
  * Parse argv and dispatch. Returns the process exit code (never exits). The
  * `check` path stays synchronous (`number`); the `lint-meta` and `catalog` paths
@@ -477,6 +585,7 @@ export function runCli(argv: string[], io: CliIO = nodeIO()): number | Promise<n
   if (parsed.command === 'check') return runCheck(parsed, io);
   if (parsed.command === 'lint-meta') return runLintMeta(parsed, io);
   if (parsed.command === 'catalog') return runCatalog(parsed, io);
+  if (parsed.command === 'precompress') return runPrecompress(parsed, io);
   io.stderr(`Unknown command: ${parsed.command}. Run \`harness --help\`.`);
   return 2;
 }
