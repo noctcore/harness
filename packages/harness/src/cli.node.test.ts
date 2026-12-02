@@ -5,7 +5,16 @@
  * no network or Bun modules. Runs headless (no Nightcore, no network).
  */
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
+import { builtinModules } from 'node:module';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -66,7 +75,8 @@ beforeAll(() => {
     !existsSync(RULES) ||
     !existsSync(PINNED_TOOLS) ||
     !existsSync(CI) ||
-    !existsSync(WEB_BUDGET)
+    !existsSync(WEB_BUDGET) ||
+    !existsSync(path.join(DIST, 'ci-cli.js'))
   ) {
     const build = spawnSync('bun', ['run', 'build'], { cwd: PKG_ROOT, encoding: 'utf8' });
     if (build.status !== 0) {
@@ -277,32 +287,196 @@ describe('the built dist has no network or Bun imports (supply-chain posture)', 
     'bun:',
   ];
 
-  test('no forbidden module specifier and no fetch() call in the shipped entrypoints', () => {
-    const entrypoints = [
-      'cli.js',
-      'cli.cjs',
-      'index.js',
-      'index.cjs',
-      'rules.js',
-      'rules.cjs',
-      'pinned-tools.js',
-      'pinned-tools.cjs',
-      'ci.js',
-      'ci.cjs',
-      'web-budget.js',
-      'web-budget.cjs',
-    ]
-      .map((f) => path.join(DIST, f))
-      .filter((p) => existsSync(p));
-    expect(entrypoints.length).toBeGreaterThan(0);
+  /** The `harness ci` bundle: the one built file allowed a network call (#35). */
+  const CI_ENTRY_FILES = ['ci-cli.js', 'ci-cli.cjs'];
 
-    for (const file of entrypoints) {
-      const body = readFileSync(file, 'utf8');
-      for (const needle of FORBIDDEN) {
-        expect(body.includes(needle)).toBe(false);
-      }
-      expect(/\bfetch\s*\(/.test(body)).toBe(false);
+  /** Every built JavaScript file, shared chunks included: a chunk is shipped code too. */
+  function builtFiles(): string[] {
+    return readdirSync(DIST)
+      .filter((f) => f.endsWith('.js') || f.endsWith('.cjs'))
+      .sort();
+  }
+
+  test('no forbidden module specifier and no fetch() call in any built file but the ci entry', () => {
+    const files = builtFiles().filter((f) => !CI_ENTRY_FILES.includes(f));
+    // The library entrypoints and the runner are all scanned, not just whatever happens to exist.
+    for (const entry of ['cli', 'index', 'rules', 'pinned-tools', 'ci', 'web-budget']) {
+      expect(files).toContain(`${entry}.js`);
+      expect(files).toContain(`${entry}.cjs`);
     }
+
+    for (const file of files) {
+      const body = readFileSync(path.join(DIST, file), 'utf8');
+      for (const needle of FORBIDDEN) {
+        expect({ file, has: body.includes(needle) }).toEqual({ file, has: false });
+      }
+      expect({ file, fetch: /\bfetch\s*\(/.test(body) }).toEqual({ file, fetch: false });
+    }
+  });
+
+  test('the runner never bundles the ci entry: it imports it by a computed specifier, on demand', () => {
+    for (const file of ['cli.js', 'cli.cjs']) {
+      const body = readFileSync(path.join(DIST, file), 'utf8');
+      expect(body).not.toMatch(/from\s*["']\.\/ci-cli/);
+      expect(body).not.toMatch(/require\(\s*["']\.\/ci-cli/);
+      expect(body).toContain('CI_ENTRY = "./ci-cli.js"');
+    }
+  });
+
+  test('the ci entry calls fetch only for api.github.com, with a timeout and no redirects', () => {
+    for (const file of CI_ENTRY_FILES) {
+      const body = readFileSync(path.join(DIST, file), 'utf8');
+      for (const needle of FORBIDDEN) {
+        expect({ file, has: body.includes(needle) }).toEqual({ file, has: false });
+      }
+      // Exactly one fetch call: the real IO's.
+      expect(body.match(/\bfetch\s*\(/g)).toHaveLength(1);
+      const urls = body.match(/[a-z][a-z0-9+.-]*:\/\/[^\s"'`)]*/gi) ?? [];
+      expect(urls.length).toBeGreaterThan(0);
+      for (const url of urls) expect(url).toBe('https://api.github.com');
+      expect(body).toContain('AbortSignal.timeout(');
+      expect(body).toMatch(/redirect:\s*"error"/);
+    }
+    // The ESM entry imports node builtins and its own shared chunks, nothing else.
+    const esm = readFileSync(path.join(DIST, 'ci-cli.js'), 'utf8');
+    const specifiers = [...esm.matchAll(/^import\s[^;]*?from\s*"([^"]+)"/gm)].map(
+      (m) => m[1] ?? '',
+    );
+    expect(specifiers.length).toBeGreaterThan(0);
+    for (const specifier of specifiers) {
+      const local = /^\.\/chunk-[A-Z0-9]+\.js$/.test(specifier);
+      expect({
+        specifier,
+        ok: local || builtinModules.includes(specifier.replace(/^node:/, '')),
+      }).toEqual({
+        specifier,
+        ok: true,
+      });
+    }
+  });
+});
+
+/**
+ * `harness ci affected-base` (#35) under plain node, against a real git repo,
+ * with no network: a pull request needs no lookup, and a push with no token
+ * falls back to a full run. Its outputs match what `@noctcore/harness/ci`
+ * computes for the same inputs.
+ */
+describe('the ci command runs under plain node with no install (#35)', () => {
+  let repo = '';
+  let base = '';
+  let head = '';
+
+  function git(...args: string[]): string {
+    const res = spawnSync('git', args, { cwd: repo, encoding: 'utf8' });
+    if (res.status !== 0) throw new Error(`git ${args.join(' ')}: ${res.stderr}`);
+    return res.stdout.trim();
+  }
+
+  beforeAll(() => {
+    repo = mkdtempSync(path.join(tmpdir(), 'nc-harness-ci-'));
+    fixtures.push(repo);
+    git('init', '-q', '-b', 'main');
+    git('config', 'user.name', 'Test');
+    git('config', 'user.email', 'test@example.invalid');
+    git('config', 'commit.gpgsign', 'false');
+    mkdirSync(path.join(repo, 'packages', 'ui', 'src'), { recursive: true });
+    writeFileSync(path.join(repo, 'packages', 'ui', 'package.json'), '{}');
+    git('add', '.');
+    git('commit', '-q', '-m', 'chore(repo): first');
+    base = git('rev-parse', 'HEAD');
+    writeFileSync(path.join(repo, 'packages', 'ui', 'src', 'a.ts'), 'export {};');
+    git('add', '.');
+    git('commit', '-q', '-m', 'feat(ui): second');
+    head = git('rev-parse', 'HEAD');
+  });
+
+  /** Run the bin with a clean env (no inherited GitHub variables), files for GITHUB_ENV/OUTPUT. */
+  function runCi(env: Record<string, string>, extra: string[] = []) {
+    const out = mkdtempSync(path.join(tmpdir(), 'nc-harness-ci-out-'));
+    fixtures.push(out);
+    const envFile = path.join(out, 'env');
+    const outputFile = path.join(out, 'output');
+    const res = spawnSync(
+      'node',
+      [CLI, 'ci', 'affected-base', '--workflow', 'ci.yml', '--dir', repo, ...extra],
+      {
+        encoding: 'utf8',
+        env: {
+          PATH: process.env.PATH ?? '',
+          GITHUB_ENV: envFile,
+          GITHUB_OUTPUT: outputFile,
+          ...env,
+        },
+      },
+    );
+    const read = (f: string) =>
+      existsSync(f)
+        ? readFileSync(f, 'utf8')
+            .split('\n')
+            .filter((l) => l !== '')
+        : [];
+    return { ...res, env: read(envFile), output: read(outputFile) };
+  }
+
+  /** What the library computes for the same inputs, in its own plain-node process. */
+  function expected(
+    input: { event: string; prBaseSha: string; prHeadSha: string; before: string },
+    lookupThrows: boolean,
+  ) {
+    const url = pathToFileURL(CI).href;
+    const script = `import * as ci from ${JSON.stringify(url)};
+const input = ${JSON.stringify(input)};
+const git = ci.nodeCiGitDeps(${JSON.stringify(repo)});
+const deps = { ...git, isWorkspace: ci.nodeIsWorkspace(${JSON.stringify(repo)}),
+  lastGreenPushSha: async () => { ${lookupThrows ? "throw new Error('no token');" : 'return null;'} } };
+const chosen = await ci.chooseBase(input, deps);
+const decision = ci.affectedBaseFrom(chosen, deps);
+const range = ci.commitRange(input, chosen, deps.isAncestor);
+process.stdout.write(JSON.stringify({
+  env: ci.affectedEnvLines(decision),
+  output: ['base=' + (decision.kind === 'affected' ? decision.base : ''),
+    'flag=' + (decision.kind === 'affected' ? '--affected' : ''),
+    'commit-from=' + range.from, 'commit-to=' + range.to],
+}));`;
+    const res = spawnSync('node', ['--input-type=module', '-e', script], { encoding: 'utf8' });
+    expect(res.stderr).toBe('');
+    return JSON.parse(res.stdout) as { env: string[]; output: string[] };
+  }
+
+  test('pull_request: diffs against its base, and matches affectedEnvLines and commitRange', () => {
+    const res = runCi({ GITHUB_EVENT_NAME: 'pull_request', PR_BASE_SHA: base, PR_HEAD_SHA: head });
+    expect(res.status).toBe(0);
+    expect(res.stderr).toBe('');
+    expect(res.env).toEqual([`TURBO_SCM_BASE=${base}`, 'TURBO_AFFECTED=--affected']);
+    const want = expected(
+      { event: 'pull_request', prBaseSha: base, prHeadSha: head, before: '' },
+      false,
+    );
+    expect({ env: res.env, output: res.output }).toEqual(want);
+  });
+
+  test('push with no token: a full run, the reason printed, exit 0, and the pushed commit range', () => {
+    const res = runCi({
+      GITHUB_EVENT_NAME: 'push',
+      PUSH_BEFORE_SHA: base,
+      GITHUB_REPOSITORY: 'acme/app',
+      GITHUB_REF_NAME: 'main',
+    });
+    expect(res.status).toBe(0);
+    expect(res.stdout).toContain(
+      'could not look up the last successful push run (the token is not set): running everything',
+    );
+    expect(res.env).toEqual(['TURBO_SCM_BASE=', 'TURBO_AFFECTED=']);
+    const want = expected({ event: 'push', prBaseSha: '', prHeadSha: '', before: base }, true);
+    expect({ env: res.env, output: res.output }).toEqual(want);
+    expect(res.output).toContain(`commit-from=${base}`);
+  });
+
+  test('a usage error exits 2 and writes nothing', () => {
+    const res = spawnSync('node', [CLI, 'ci', 'affected-base'], { encoding: 'utf8' });
+    expect(res.status).toBe(2);
+    expect(res.stderr).toContain('--workflow is required');
   });
 });
 

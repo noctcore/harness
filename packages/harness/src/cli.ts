@@ -67,6 +67,31 @@ export interface CliIO {
   write?: (absolutePath: string, content: string) => void;
   /** The file system `precompress` lists, reads and writes; falls back to the real one. */
   precompress?: IPrecompressDeps;
+  /**
+   * Load the `ci` command's own bundle. Only `ci` loads it, so the network code
+   * it holds never reaches `check`, `lint-meta` or `catalog`; falls back to
+   * {@link importCiEntry} when this is absent.
+   */
+  loadCiEntry?: () => Promise<CiEntry>;
+}
+
+/** What `cli.ts` needs from the `ci` bundle (`ci-cli.ts` exports it). */
+export interface CiEntry {
+  runCiCli: (
+    argv: readonly string[],
+    overrides: Pick<CliIO, 'cwd' | 'stdout' | 'stderr'>,
+  ) => Promise<number>;
+}
+
+/**
+ * The `ci` entry, imported by a computed specifier so the bundler leaves it a
+ * separate file (`dist/ci-cli.js`) instead of inlining its `fetch` here.
+ */
+const CI_ENTRY = './ci-cli.js';
+
+/** The real loader for the `ci` command's bundle. */
+async function importCiEntry(): Promise<CiEntry> {
+  return (await import(CI_ENTRY)) as CiEntry;
 }
 
 /** The real writer: create the parent directory, then write UTF-8. */
@@ -83,6 +108,7 @@ Usage:
   harness catalog [options]      Write the registry's rule catalog (Markdown), or --check it
   harness precompress <dir> [options]
                                  Write the .br copies a server's brotli_static sends, or --check them
+  harness ci affected-base ...   Decide the base a CI run diffs against (see \`harness ci --help\`)
 
 Options:
   --dir <path>        Target directory to operate in (default: current directory)
@@ -115,6 +141,8 @@ Exit codes:
 
 interface ParsedArgs {
   command: string;
+  /** Where the command sits in argv, or -1 when it defaulted to `check`. */
+  commandIndex: number;
   dir: string;
   /** check: an explicit manifest path (`--manifest`), else the fixed default. */
   manifest: string | undefined;
@@ -140,6 +168,7 @@ interface ParsedArgs {
 /** Parse argv into a subcommand + flags, resolving `--dir` against `cwd`. */
 function parseArgs(argv: string[], cwd: string): ParsedArgs {
   let command = 'check';
+  let commandIndex = -1;
   let sawCommand = false;
   let dir = cwd;
   let manifest: string | undefined;
@@ -217,6 +246,7 @@ function parseArgs(argv: string[], cwd: string): ParsedArgs {
       minLength = arg.slice('--min-length='.length);
     } else if (!arg.startsWith('-') && !sawCommand) {
       command = arg;
+      commandIndex = i;
       sawCommand = true;
     } else if (!arg.startsWith('-')) {
       positionals.push(arg);
@@ -225,6 +255,7 @@ function parseArgs(argv: string[], cwd: string): ParsedArgs {
 
   return {
     command,
+    commandIndex,
     dir: path.resolve(cwd, dir),
     manifest,
     registry,
@@ -566,6 +597,17 @@ function runPrecompress(parsed: ParsedArgs, io: CliIO): number {
 }
 
 /**
+ * Run `harness ci ...` from its own bundle, with every argument but the `ci`
+ * token. Output goes through this CLI's IO; the env, git and network are the
+ * entry's real ones.
+ */
+async function runCi(argv: string[], commandIndex: number, io: CliIO): Promise<number> {
+  const entry = await (io.loadCiEntry ?? importCiEntry)();
+  const rest = argv.filter((_, i) => i !== commandIndex);
+  return entry.runCiCli(rest, { cwd: io.cwd, stdout: io.stdout, stderr: io.stderr });
+}
+
+/**
  * Parse argv and dispatch. Returns the process exit code (never exits). The
  * `check` path stays synchronous (`number`); the `lint-meta` and `catalog` paths
  * are async (bounded dynamic import), so the return type is `number | Promise<number>` and
@@ -574,6 +616,8 @@ function runPrecompress(parsed: ParsedArgs, io: CliIO): number {
 export function runCli(argv: string[], io: CliIO = nodeIO()): number | Promise<number> {
   const parsed = parseArgs(argv, io.cwd);
 
+  // `ci` has its own flags and help, so it takes argv before the shared parse acts on it.
+  if (parsed.command === 'ci') return runCi(argv, parsed.commandIndex, io);
   if (parsed.help) {
     io.stdout(HELP);
     return 0;

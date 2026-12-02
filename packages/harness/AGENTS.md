@@ -14,10 +14,17 @@ port of the in-process Rust runner in `apps/desktop/src-tauri/src/workflow/gaunt
   Bun, but the shipped artifact must not. `src/*.test.ts` files DO use `bun:test` (the repo's
   node-package test runner); that is correct and required by `test-runner-segregation`.
 - **Zero runtime dependencies.** No `dependencies` in `package.json`. The strongest supply-chain
-  posture: nothing to audit, nothing to pin. `src/cli.node.test.ts` asserts the built `dist` imports
-  no `http`/`https`/`net`/`dns`/`tls`/`bun` and makes no `fetch()` call — keep it green.
-- **No network at run time.** The runner reads only what is committed in the target repo. No
-  telemetry, no rule-fetching, no self-update.
+  posture: nothing to audit, nothing to pin. `src/cli.node.test.ts` asserts that no built file
+  (shared chunks included) imports `http`/`https`/`net`/`dns`/`tls`/`bun` or makes a `fetch()` call,
+  except the `ci` entry below. Keep it green.
+- **No network at run time.** The runner (`check`, `lint-meta`, `catalog`) and every library subpath
+  read only what is committed in the target repo. No telemetry, no rule-fetching, no self-update.
+  The ONE exception is `harness ci affected-base` (#35): `src/ci-cli.ts` is its own tsup entry
+  (`dist/ci-cli.js`), which `cli.ts` loads by a computed `import()` only for the `ci` command, so no
+  other bundle contains it. Its single request goes to `https://api.github.com` with a timeout and
+  `redirect: 'error'`, the token in the `authorization` header only (never in a URL or a printed
+  line, which are redacted). `cli.node.test.ts` pins all of that on the built file. Do not add a
+  network call anywhere else, and do not import `ci/github-runs.ts` from any other module.
 - **Own build.** This package ships its own `tsup` `dist` (unlike `@nightcore/engine`, which the
   root `tsc -b` builds). A `files: ["dist"]` allowlist + the `build` script are load-bearing.
 - **Published to npm as `@noctcore/harness` (public), from `noctcore/harness`.** Releases go
@@ -63,7 +70,7 @@ port of the in-process Rust runner in `apps/desktop/src-tauri/src/workflow/gaunt
 - `src/manifest.ts` — the port of `config.rs` (load + plan), pure over an injected `FileReader`.
 - `src/run.ts` — the port of `runner.rs` (full-run execute + `fixInstruction`), pure over an
   injected `SpawnFn`.
-- `src/cli.ts`: arg parse + subcommand dispatch (`check` [default], `lint-meta`, `catalog`, `precompress`, `--json`,
+- `src/cli.ts`: arg parse + subcommand dispatch (`check` [default], `lint-meta`, `catalog`, `precompress`, `ci`, `--json`,
   `--dir`, `--registry`, `--out`, `--check`, `--help`, `--version`). `runCli(argv, io)` is pure over an injected `CliIO`; the
   module self-invokes only as the `harness` bin (a symlink-safe entry check). `check` stays
   synchronous; `lint-meta` and `catalog` are async (bounded dynamic import), so `runCli` returns
@@ -97,8 +104,16 @@ port of the in-process Rust runner in `apps/desktop/src-tauri/src/workflow/gaunt
   against (`affected-base.ts`), the commitlint range and exemption plan (`commit-range.ts`,
   `commitlint.ts`), and the due-date check over dated ledgers (`due-dates.ts`, which reads trivy
   ignores through `pinned-tools/trivy.ts`). Pure over injected deps; `git.ts` holds the real ones.
-  No network call: the caller does the GitHub lookup and passes the result in. Workflows, job
-  names, exempt shas and ledger paths are the consumer's, never literals here.
+  No network call in the subpath: the caller does the GitHub lookup and passes the result in.
+  Workflows, job names, exempt shas and ledger paths are the consumer's, never literals here.
+- `src/ci-cli.ts` + `src/ci/github-runs.ts`: `harness ci affected-base`, the ci helpers as a command
+  a pipeline runs before any install (`npx --yes --ignore-scripts @noctcore/harness@<exact> ci
+  affected-base --workflow ci.yml`). Reads the event from the env (falling back to the
+  `GITHUB_EVENT_PATH` payload), looks up the last green push run, and appends the
+  `affectedEnvLines` to `GITHUB_ENV` and base, flag, commit-from, commit-to to `GITHUB_OUTPUT`. The
+  workflow, workspace roots and every variable and output name are flags. Every failure is a full
+  run, printed, exit 0; only a usage error exits 2. `runCiCli(argv, overrides)` is pure over an
+  injected `CiCliIO`.
 - `src/web-budget.ts` + `src/web-budget/`: the `@noctcore/harness/web-budget` subpath. The
   defensive Vite manifest reader and chunk graph (`build-graph.ts`), route baselines
   (`route-budget.ts`), file budgets and a route's own chunks (`file-budget.ts`), dead dynamic

@@ -83,7 +83,7 @@
     "dist"
   ],
   "scripts": {
-    "build": "tsup src/cli.ts src/index.ts src/rules.ts src/pinned-tools.ts src/ci.ts src/web-budget.ts --format esm,cjs --dts --clean",
+    "build": "tsup src/cli.ts src/index.ts src/rules.ts src/pinned-tools.ts src/ci.ts src/web-budget.ts src/ci-cli.ts --format esm,cjs --dts --clean",
     "prepack": "npm run build",
     "check-types": "tsc --noEmit",
     "test": "bun test",

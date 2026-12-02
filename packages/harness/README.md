@@ -136,8 +136,9 @@ function from the caller, so the one fetch lives in the consuming repo.
 ## CI helpers (`@noctcore/harness/ci`)
 
 Three decisions a CI pipeline makes around its checks, as pure functions over injected git and
-GitHub lookups. The package makes no network call: your repo asks the GitHub API for the last
-successful push run and hands the answer in.
+GitHub lookups. The subpath makes no network call: your repo asks the GitHub API for the last
+successful push run and hands the answer in, or runs the `harness ci affected-base` command below,
+which does the lookup for you before anything is installed.
 
 ```ts
 import { affectedEnvLines, decideAffectedBase, nodeCiGitDeps, nodeIsWorkspace } from '@noctcore/harness/ci';
@@ -160,6 +161,31 @@ console.log(affectedEnvLines(decision).join('\n')); // TURBO_SCM_BASE=..., TURBO
 | `runCommitlint(options, deps)` | Run the commitlint command you pass over the plan, printing each command first; exit 0 or 1. |
 | `collectDueEntries(sources, options)`, `dueReport(collection, today, options)`, `formatDueReport(report, total, options)`, `daysLeft(today, due)` | Dated ledger entries (`reviewBy` by default) and trivy `expired_at` dates: list those due within `listDays` (14), fail those within `failDays` (7, or `-1` for lapsed only), and fail any undated entry. |
 | `nodeCiGitDeps(cwd)`, `nodeIsWorkspace(cwd)`, `nodeSpawnInherit(cwd)`, `readDueSources(cwd, ledgers, trivyIgnore)` | The real I/O for the functions above. |
+
+### Before any install: `harness ci affected-base`
+
+A pipeline's first job can decide the base and the commit range before it installs anything, which
+keeps dependency lifecycle scripts away from a token that can read CI data. The package has no
+runtime dependencies, so this installs nothing else and runs no script:
+
+```yaml
+- name: Decide the affected base
+  id: base
+  run: npx --yes --ignore-scripts @noctcore/harness@<exact> ci affected-base --workflow ci.yml
+  env:
+    GITHUB_TOKEN: ${{ github.token }} # needs actions: read
+```
+
+It reads `GITHUB_EVENT_NAME`, `GITHUB_REPOSITORY`, `GITHUB_REF_NAME`, `GITHUB_TOKEN` and
+`PR_BASE_SHA` / `PR_HEAD_SHA` / `PUSH_BEFORE_SHA` (each falling back to the event payload), asks
+`api.github.com` for the last successful push run (15 s timeout, `--timeout-ms` to change it), and
+appends `affectedEnvLines` to `GITHUB_ENV` and `base`, `flag`, `commit-from`, `commit-to` to
+`GITHUB_OUTPUT`, the same values `affectedEnvLines` and `commitRange` give. `--workspace-root`,
+`--base-var`, `--flag-var`, `--flag-value` and `--base-output` / `--flag-output` / `--from-output` /
+`--to-output` change the roots and names. Every failure (no token, an HTTP error, a timeout, a sha
+the clone cannot reach) is a full run with the reason printed, and the exit code is 0; only a usage
+error exits 2. This is the only command that makes a network call. It lives in its own bundle that
+nothing else loads, the token goes only in the request header, and redirects are refused.
 
 The workflow files, job names, the GitHub lookup, the exempt commit list, the ledger files and the
 scheduled due-date job stay in your repo: a due date turns red on a calendar day, so only a
@@ -265,7 +291,8 @@ that installs the package itself may import the `@noctcore/harness/rules` factor
 
 ## What it is NOT
 
-- **Not a SaaS or telemetry.** The runner makes zero network calls at run time. Everything it reads
+- **Not a SaaS or telemetry.** The runner makes zero network calls at run time (the opt-in
+  `harness ci affected-base` lookup above is the only request in the package). Everything it reads
   is committed in your repo. It has zero runtime dependencies.
 - **Not an integrity attestation.** It enforces **whatever checks are present** in your
   `.noctcore/harness.json` and your committed rule files. It does **not** verify that those files

@@ -461,3 +461,47 @@ describe('runCli: precompress', () => {
     expect(r.out.join('\n')).toMatch(/harness precompress <dir>/u);
   });
 });
+
+describe('runCli ci: the network-capable entry loads only for `ci`', () => {
+  test('hands every argument but the ci token to the entry, with this CLI as its output', async () => {
+    const h = harness();
+    const seen: { argv: readonly string[]; cwd: string }[] = [];
+    h.io.loadCiEntry = () =>
+      Promise.resolve({
+        runCiCli: (argv, overrides) => {
+          seen.push({ argv, cwd: overrides.cwd });
+          overrides.stdout('from the ci entry');
+          return Promise.resolve(0);
+        },
+      });
+    expect(await runCli(['ci', 'affected-base', '--workflow', 'ci.yml', '--help'], h.io)).toBe(0);
+    expect(seen).toEqual([
+      { argv: ['affected-base', '--workflow', 'ci.yml', '--help'], cwd: h.io.cwd },
+    ]);
+    // `--help` belongs to the ci entry here, so the runner's own usage is not printed.
+    expect(h.out).toEqual(['from the ci entry']);
+  });
+
+  test('check, lint-meta, catalog and --help never load the ci entry', async () => {
+    const h = harness();
+    let loads = 0;
+    h.io.loadCiEntry = () => {
+      loads += 1;
+      return Promise.reject(new Error('must not load'));
+    };
+    await runCli(['check'], h.io);
+    await runCli(['lint-meta'], h.io);
+    await runCli(['catalog'], h.io);
+    await runCli(['--help'], h.io);
+    expect(loads).toBe(0);
+  });
+
+  test('the real loader imports the ci entry and its usage errors exit 2', async () => {
+    const h = harness();
+    expect(await runCli(['ci'], h.io)).toBe(2);
+    expect(h.err.join('\n')).toContain('harness ci: name a ci command: affected-base');
+    const help = harness();
+    expect(await runCli(['ci', '--help'], help.io)).toBe(0);
+    expect(help.out.join('\n')).toContain('harness ci affected-base --workflow <file>');
+  });
+});
