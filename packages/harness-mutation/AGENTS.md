@@ -24,9 +24,13 @@ no CLI subcommand.
 - `src/verdict.ts`: reading a Stryker JSON report, the score, the whole-package verdict, `preflight`.
 - `src/ratchet.ts`: the baseline and its band (`dropTolerance`, `staleMargin`), accepting a score.
 - `src/changed.ts`: a zero-context diff to mutate ranges, and the changed-line verdict.
-- `src/ledger.ts`: accepted mutants (with `reviewBy`), stale, ambiguous and expired entries.
+- `src/ledger.ts`: accepted mutants (with `reviewBy`), stale, ambiguous and expired entries, and
+  `ledgerDueEntries` (the lenient review-date read for the due-date scan; a bad entry is a problem).
+- `src/tree.ts`: stopping a child and its whole tree (process group on POSIX, `taskkill /t /f` on
+  Windows after a grace period), pure over `ITreeHost` so both platforms are unit-tested.
 - `src/run.ts`: `runMutation(request, deps)`, pure over `IMutationDeps`.
-- `src/node.ts`: the real deps (`nodeMutationDeps`), the Stryker spawn, `finishVerdict`.
+- `src/node.ts`: the real deps (`nodeMutationDeps`), the Stryker spawn (an interrupt stops its tree
+  and reads as `blocked (interrupted by SIGx)`), `finishVerdict` (`exitOnInterrupt` gives 128 + n).
 - `src/index.ts`: the public exports. A new export needs a README row and a changeset.
 
 Coverage floor: lines 0.87, functions 0.83 (`bunfig.toml`). Releases go through changesets like the

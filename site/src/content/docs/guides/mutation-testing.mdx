@@ -57,6 +57,27 @@ to print and the exit code: `0` passed, `1` failed, `2` blocked. Set `process.ex
 calling `process.exit`: a large captured Stryker output written to a pipe is not delivered yet when
 the write returns, and exiting at once would cut off the verdict line.
 
+### Interrupts
+
+SIGINT, SIGTERM and SIGHUP sent to the process that runs Stryker stop Stryker **and everything it
+started**. On POSIX Stryker is spawned in a process group of its own (so a terminal's Ctrl-C reaches
+your script alone, and your script decides), the signal goes to the whole group, and a group still
+alive after 5 seconds gets SIGKILL. On Windows, which has no groups to signal, `taskkill /pid <pid>
+/t /f` ends the tree after the same grace period. The run is then a blocked verdict naming the
+signal, never a result:
+
+```
+mutation-core: blocked (interrupted by SIGINT)
+```
+
+The exit code stays `2`. To exit the way a shell does for a process a signal ended (130 for SIGINT,
+143 for SIGTERM, 129 for SIGHUP), pass `{ exitOnInterrupt: true }` as the third argument of
+`finishVerdict`. A Stryker that ended on its own has any workers it left behind stopped as well. The
+Windows branch is unit-tested through the injected `ITreeHost`; it has not been run on a real
+Windows machine. A child that ends within the grace period on its own (a console Ctrl-C reaches
+the whole console) is not followed by `taskkill`, since its pid may already belong to another
+process.
+
 ## Targets and the Stryker config
 
 ```ts
@@ -164,6 +185,35 @@ run after it fails until somebody re-reads the reason and moves the date, or del
 
 It is shrink-only both ways: a survivor with no entry fails the changed-line run, and an entry that
 outlived its mutant fails every run that judged its line. `ledgerFile` names another file.
+
+### Warning before the date
+
+`reviewBy` turns every run red the day after, so a scheduled job should warn ahead of it.
+`ledgerDueEntries(text, ledgerFile?)` reads the ledger's text and returns `{ entries, problems }`,
+the shape of the `collectDueEntries` result in `@noctcore/harness/ci`: each entry is
+`{ source, key, due }` with the key `<file> <mutator> -> <replacement>`. Join it to the harness
+collection and hand the result to `dueReport`:
+
+```ts
+import { readFileSync } from 'node:fs';
+
+import { collectDueEntries, dueReport } from '@noctcore/harness/ci';
+import { ledgerDueEntries } from '@noctcore/harness-mutation';
+
+const ledger = 'packages/core/mutation-ledger.json';
+const own = collectDueEntries({ ledgers: {} });
+const mutation = ledgerDueEntries(readFileSync(ledger, 'utf8'), ledger);
+const collection = {
+  entries: [...own.entries, ...mutation.entries],
+  problems: [...own.problems, ...mutation.problems],
+};
+const report = dueReport(collection, new Date().toISOString().slice(0, 10));
+```
+
+An entry with no real `reviewBy` date, an entry that names no file and mutator, and a ledger that is
+not JSON are problems, which fail the report; one bad entry does not hide the others. The ledger is
+read leniently here (its other fields are not judged: that is `parseLedger` and the run itself), so
+the early warning still works on a ledger the run would call unreadable.
 
 ## Request options
 

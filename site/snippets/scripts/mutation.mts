@@ -25,7 +25,8 @@ const request: IMutationRequest = {
 };
 
 const { checkId, verdict } = await runMutation(request, nodeMutationDeps(process.cwd()));
-const { lines, exitCode } = finishVerdict(checkId, verdict);
+// exitOnInterrupt: an interrupted run exits 128 + the signal number (130 for Ctrl-C) instead of 2.
+const { lines, exitCode } = finishVerdict(checkId, verdict, { exitOnInterrupt: true });
 for (const line of lines) console.log(line);
 // Set the exit code instead of calling process.exit, so piped output is not cut off.
-process.exitCode = exitCode; // 0 passed, 1 failed, 2 blocked
+process.exitCode = exitCode; // 0 passed, 1 failed, 2 blocked, 128 + n interrupted

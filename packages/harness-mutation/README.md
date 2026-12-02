@@ -27,7 +27,7 @@ const { checkId, verdict } = await runMutation(
 );
 const { lines, exitCode } = finishVerdict(checkId, verdict);
 for (const line of lines) console.log(line);
-process.exitCode = exitCode; // 0 passed, 1 failed, 2 blocked
+process.exitCode = exitCode; // 0 passed, 1 failed, 2 blocked (128 + n for an interrupt with exitOnInterrupt)
 ```
 
 The target list, each package's `stryker.config.mjs`, and the baseline and ledger JSON files stay in
@@ -38,11 +38,12 @@ your repo.
 | Export | What it does |
 |---|---|
 | `runMutation(request, deps)` | One run to its verdict: a whole-package run (held to the baseline when the target has `ratchet: true`) or, with `changed`, a run over the lines changed since the merge base with `baseRef`. Prints every git and Stryker command before it runs. |
-| `nodeMutationDeps(root, options?)` | The real I/O: files, a dynamic import of the config, git at the root, and Stryker resolved from the target package and spawned with the current Node (SIGINT and SIGTERM passed on). `noStryker` stops where Stryker would start. |
-| `finishVerdict(checkId, verdict)` | The lines to print (details, then `<checkId>: <status> (<reason>)`) and the exit code. |
+| `nodeMutationDeps(root, options?)` | The real I/O: files, a dynamic import of the config, git at the root, and Stryker resolved from the target package and spawned with the current Node (SIGINT, SIGTERM and SIGHUP stop Stryker's whole process tree and end the run as `blocked (interrupted by SIGx)`). `noStryker` stops where Stryker would start. |
+| `finishVerdict(checkId, verdict, options?)` | The lines to print (details, then `<checkId>: <status> (<reason>)`) and the exit code. `exitOnInterrupt: true` exits 128 plus the signal number (130, 143, 129) for an interrupted run, instead of 2. |
+| `spawnStryker`, `stopTree`, `killTreePlan`, `treeSpawnOptions`, `signalExitCode`, `INTERRUPT_SIGNALS` | The tree stop behind an interrupt, over an injectable host so each platform branch is testable. |
 | `parseBaseline`, `serializeBaseline`, `compareToBaseline`, `acceptScore`, `judgeScore` | The score ratchet: a drop past `dropTolerance` (default 1 point) fails, a rise past `staleMargin` (default 2 points) fails until recorded, a missing or unreadable baseline is blocked. |
 | `parseDiff`, `mergeRanges`, `mutatePatterns`, `mutated`, `planChangedRun`, `judgeChanged`, `nothingToCheck` | Changed lines: a zero-context git diff to Stryker `file:start-end` mutate ranges, skipping unmutated paths and `neverMutate` prefixes, and the verdict over the report that run wrote. |
-| `parseLedger`, `expiredEntries`, `acceptedBy`, `staleEntries`, `ambiguousEntries`, `directiveLines`, `switchedOff` | The ledger: accepted mutants with a reason and a `reviewBy` date; an entry past its date, stale or naming two mutants fails. |
+| `parseLedger`, `expiredEntries`, `ledgerDueEntries`, `acceptedBy`, `staleEntries`, `ambiguousEntries`, `directiveLines`, `switchedOff` | The ledger: accepted mutants with a reason and a `reviewBy` date; an entry past its date, stale or naming two mutants fails. `ledgerDueEntries` lists the review dates for a scheduled due-date job. |
 | `readMutants`, `tallyReport`, `mutationScore`, `conservativeScore`, `judgeRun`, `incompleteRun`, `preflight`, `verdictLine`, `exitCodeFor` | The verdict of a whole-package run, and the config checks made before Stryker starts. |
 
 Request options with their defaults: `configFile` (`stryker.config.mjs`), `baselineFile`
