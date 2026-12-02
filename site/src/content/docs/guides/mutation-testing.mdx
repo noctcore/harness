@@ -74,7 +74,9 @@ The exit code stays `2`. To exit the way a shell does for a process a signal end
 143 for SIGTERM, 129 for SIGHUP), pass `{ exitOnInterrupt: true }` as the third argument of
 `finishVerdict`. A Stryker that ended on its own has any workers it left behind stopped as well. The
 Windows branch is unit-tested through the injected `ITreeHost`; it has not been run on a real
-Windows machine. A child that ends within the grace period on its own (a console Ctrl-C reaches
+Windows machine. A second signal while the stop is under way (at most about 6 seconds: 5 of grace,
+then SIGKILL) is ignored on purpose. Because Stryker runs in its own process group, a harness that is
+itself SIGKILLed or crashes does not stop the tree. A child that ends within the grace period on its own (a console Ctrl-C reaches
 the whole console) is not followed by `taskkill`, since its pid may already belong to another
 process.
 

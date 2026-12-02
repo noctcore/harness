@@ -53,6 +53,11 @@ Request options with their defaults: `configFile` (`stryker.config.mjs`), `basel
 
 ## Risks
 
+- **A second Ctrl-C during the stop is ignored on purpose.** Stopping the tree takes at most about
+  6 seconds (5 of grace, then SIGKILL); a repeated signal in that window only prints a note.
+- **The tree is not stopped if the harness itself dies.** Stryker runs in its own process group so a
+  terminal's Ctrl-C reaches your script alone. If your script is SIGKILLed or crashes, nothing stops
+  that group: it keeps running until Stryker ends on its own.
 - **Stryker peer version skew.** The verdict reads Stryker's JSON report and its `Instrumented ...`
   log line. A Stryker major that changes either reads as a failed or blocked run, never a pass, but
   turns the gate red until this package supports it. Keep core and the runner plugin on one version.
