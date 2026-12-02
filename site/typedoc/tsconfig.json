@@ -13,6 +13,7 @@
       "@noctcore/harness/pinned-tools": ["../../packages/harness/src/pinned-tools.ts"],
       "@noctcore/harness/ci": ["../../packages/harness/src/ci.ts"],
       "@noctcore/harness/web-budget": ["../../packages/harness/src/web-budget.ts"],
+      "@noctcore/harness/release-notes": ["../../packages/harness/src/release-notes.ts"],
       "@noctcore/harness-mutation": ["../../packages/harness-mutation/src/index.ts"]
     }
   },

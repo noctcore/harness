@@ -1,4 +1,5 @@
 import starlight from '@astrojs/starlight';
+import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'astro/config';
 import { createStarlightTypeDocPlugin } from 'starlight-typedoc';
 
@@ -75,6 +76,7 @@ export default defineConfig({
             './typedoc/entries/pinned-tools.ts',
             './typedoc/entries/ci.ts',
             './typedoc/entries/web-budget.ts',
+            './typedoc/entries/release-notes.ts',
             './typedoc/entries/mutation.ts',
           ],
           tsconfig: './typedoc/tsconfig.json',
@@ -102,6 +104,7 @@ export default defineConfig({
             { label: 'CI helpers', link: '/guides/ci-helpers/' },
             { label: 'Web bundle budgets', link: '/guides/web-budget/' },
             { label: 'Mutation testing', link: '/guides/mutation-testing/' },
+            { label: 'Release notes', link: '/guides/release-notes/' },
           ],
         },
         {
@@ -129,11 +132,21 @@ export default defineConfig({
           label: 'Reference',
           items: [{ label: 'CLI', link: '/reference/cli/' }, harnessApiGroup],
         },
+        { label: 'Changelog', link: '/changelog/' },
         { label: 'FAQ', link: '/faq/' },
       ],
     }),
   ],
   vite: {
+    // The changelog page reads the release notes model from the package
+    // sources, so the site builds without building the package first.
+    resolve: {
+      alias: {
+        '@noctcore/harness/release-notes': fileURLToPath(
+          new URL('../packages/harness/src/release-notes.ts', import.meta.url),
+        ),
+      },
+    },
     // Starlight renders some Markdown through Satteri, whose native binding is an
     // optional dependency that Bun's isolated linker keeps next to `satteri` only.
     // Leave it external in Astro 7's prerender environment.

@@ -13,6 +13,8 @@ harness catalog [options]      Write the registry's rule catalog (Markdown), or 
 harness precompress <dir> [options]
                                Write the .br copies a server's brotli_static sends, or --check them
 harness ci affected-base ...   Decide the base a CI run diffs against, before any install
+harness release-notes <command> ...
+                               Version, render, release and check changesets release notes
 ```
 
 `check` is the default command, so `npx harness` alone runs the checks.
@@ -43,8 +45,17 @@ deprecation warning on stderr, and fail the run when both exist. See
 `ci` takes its own flags, after the command: `--workflow <file>` (required), `--workspace-root`,
 `--dir`, `--base-var`, `--flag-var`, `--flag-value`, `--base-output`, `--flag-output`,
 `--from-output`, `--to-output` and `--timeout-ms`. It exits 0 whenever it wrote a decision (every
-failure is a full run with the reason printed) and 2 on a usage error. It is the only command that
-makes a network call. See [CI helpers](/harness/guides/ci-helpers/#before-any-install).
+failure is a full run with the reason printed) and 2 on a usage error. It and `release-notes` are the
+only commands that make a network call. See [CI helpers](/harness/guides/ci-helpers/#before-any-install).
+
+## `harness release-notes`
+
+`release-notes` takes a command of its own: `version`, `render [<version or run>] [--out <file>]`,
+`release [--recover]`, `check`, `backfill [--from <version>] [--offline]` or `changelog [--check]`,
+plus `--dir` and `--config <path>` (default `.noctcore/release-notes.json`). It exits 0 when done, 1
+on a failure and 2 on a usage error. Like `ci`, it is its own bundle: `version`, `release` and
+`backfill` may call the GitHub API and npm, with a timeout; `render`, `check` and `changelog` never
+do. See [Release notes](/harness/guides/release-notes/).
 
 ## Exit codes
 

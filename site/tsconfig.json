@@ -2,7 +2,13 @@
   "extends": "astro/tsconfigs/strict",
   "compilerOptions": {
     "types": ["bun"],
-    "noUncheckedIndexedAccess": true
+    "noUncheckedIndexedAccess": true,
+    "resolveJsonModule": true,
+    // The changelog page imports the release notes model the way a consumer
+    // does; this points at its sources, as the Vite alias in astro.config.mjs does.
+    "paths": {
+      "@noctcore/harness/release-notes": ["../packages/harness/src/release-notes.ts"]
+    }
   },
   "include": [".astro/types.d.ts", "**/*"],
   "exclude": ["dist", "snippets", "typedoc"]

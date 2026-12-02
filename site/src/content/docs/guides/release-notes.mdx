@@ -1,0 +1,188 @@
+---
+title: Release notes
+description: One GitHub release per version or per publish run, a root CHANGELOG.md and a docs changelog page, all rendered from your changesets by harness release-notes.
+---
+
+`harness release-notes` turns the changesets of a [changesets](https://github.com/changesets/changesets)
+repository into three things a reader can use: a GitHub release, a root `CHANGELOG.md` and the data a
+docs changelog page renders. Each changeset is written in a short entry format, `check` holds every
+pending one to it, and the version step records the release in a committed data file, so the
+Version Packages PR shows the exact notes that will be published.
+
+The command needs no dependency beyond the package. `render`, `check` and `changelog` work offline.
+The GitHub lookups (PR numbers, closed issues, release dates) are optional, time limited, and live
+in the command's own bundle, which the runner and every library subpath never load.
+
+## Two shapes
+
+A repository releases in one of two shapes, set by `shape` in the configuration.
+
+| | `fixed` | `independent` |
+|---|---|---|
+| Versions | Every package shares one version. | Each package has its own version. |
+| One release per | version | publish run |
+| Release tag and name | `v0.12.0` | the run's date, `2026-12-02`; a second run that day is `2026-12-02.2` |
+| The release lists | the version's entries | every package and version the run published, then its entries |
+| Data file | `{ "versions": [...] }` | `{ "runs": [...] }` |
+
+The run id is given by the version step from the data file itself (the date, then `.2`, `.3` for
+later runs that day), so re-running the step changes nothing, and the release step never guesses.
+The per-package tags (`@scope/name@1.2.0`) that `changeset publish` pushes stay as they are.
+
+## Configuration
+
+`.noctcore/release-notes.json`, committed at the repository root:
+
+```json
+{
+  "repo": "noctcore/harness",
+  "site": "https://noctcore.github.io/harness",
+  "shape": "independent",
+  "packages": ["@noctcore/harness", "@noctcore/harness-mutation"]
+}
+```
+
+| Key | Required | What it does |
+|---|---|---|
+| `repo` | yes | `owner/name` on GitHub: links, the release, the API lookups. |
+| `site` | yes | The docs site. A `Docs:` link is a path on it. |
+| `shape` | yes | `fixed` or `independent`. |
+| `packages` | yes | Every package this repository releases. `check` refuses a changeset that names any other. Each must be a workspace package. |
+| `label` | no | How the root changelog names the packages (fixed), for example `` `@noctcore/auth*` ``. |
+| `preOneWarning` | no | A line the notes of a version below 1.0 open with. |
+| `changelog` | no | The root changelog. Default `CHANGELOG.md`. |
+| `data` | no | The data file. Default `changelog/releases.json`. |
+
+An unknown key is refused, so a typo never falls back to a default. Point changesets at the hook,
+which reads the same file, in `.changeset/config.json`:
+
+```json
+{ "changelog": "@noctcore/harness/changesets-changelog" }
+```
+
+## The entry format
+
+A changeset's text is one entry. The first paragraph is a one-line summary of at most 200
+characters. After it come optional labeled paragraphs, each label at the start of its paragraph,
+followed by a colon and the text on the same line:
+
+```md
+---
+'@noctcore/harness': minor
+---
+
+Add `harness release-notes`, the release notes of a changesets repository as a command.
+
+Behaviour change: `check` now fails a changeset that names a package this repository does not release.
+
+Action needed: add `.noctcore/release-notes.json` before the next version step.
+
+Docs: /guides/release-notes/
+
+Any further paragraphs are the entry's full text: the release shows them under the summary, and the
+docs page folds them behind "Full text".
+```
+
+- `Behaviour change:` what can turn a green setup red or change a result. The entry is listed
+  first, in "Behaviour changes and actions needed", and in the upgrading block.
+- `Action needed:` what a user has to do.
+- `Docs:` one path on the docs site (a full URL on it is reduced to the path).
+
+The entry's kind follows from the changeset: a behaviour change, an action or a major first, then a
+minor as New, a patch as Fixes, and an empty changeset with text as Docs. PR and issue
+numbers come from the commit that added the changeset.
+
+`harness release-notes check` refuses a pending changeset when the summary is missing, longer than
+one line or after a label; when a label is unknown, repeated, or written loosely (a period or dash
+instead of the colon, in italics or bold, after leading spaces); when `Docs:` is not one site path;
+when it names a package that is not in `packages`; and when it names packages but has no text.
+
+## Commands
+
+```
+harness release-notes version
+harness release-notes render [<version or run>] [--out <file>]
+harness release-notes release [--recover]
+harness release-notes check
+harness release-notes backfill [--from <version>] [--offline]
+harness release-notes changelog [--check]
+```
+
+| Command | What it does |
+|---|---|
+| `version` | The version step. Reads the pending changesets and, when a token is there, their PRs and issues; runs your `changeset version`; records the version or run in the data file; rewrites the root changelog; and points each package changelog's new section at the combined notes. Does nothing when no changeset is pending. |
+| `render` | Prints the release notes of a version or run (the newest by default), or writes them with `--out`. Offline. |
+| `release` | The release step: creates the GitHub release with `gh`. See below. |
+| `check` | The format check over the pending changesets. Offline. |
+| `backfill` | Rebuilds the data file from the repository's Version Packages commits, with PR links and release dates from GitHub (`--offline` without them). `--from` starts at a version of the first package. |
+| `changelog` | Rewrites the root changelog from the data file; `--check` fails when it is stale. Offline. |
+
+`--dir` sets the repository root and `--config` the configuration file. Exit codes: `0` done, `1`
+failed, `2` a usage error.
+
+## The release step
+
+In the release workflow, after `changesets/action` (with `create-github-releases: false`):
+
+```yaml
+- name: Create the GitHub release
+  if: steps.changesets.outputs.published == 'true' || (github.event_name == 'workflow_dispatch' && steps.changesets.outputs.has-changesets == 'false')
+  run: bun run release-notes release
+  env:
+    GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    GH_REPO: ${{ github.repository }}
+    PUBLISHED_PACKAGES: ${{ steps.changesets.outputs.published-packages }}
+    RELEASE_RECOVER: ${{ steps.changesets.outputs.published != 'true' }}
+```
+
+It runs only when something was published, plus a manual recovery path. The notes come from the
+data file the version step committed, so no changeset text passes through the shell. A release that
+exists already is left alone, so a re-run is safe. The release is marked a prerelease only when
+every package in it is one.
+
+### Recovery
+
+When the publish worked but the release did not, run the workflow by hand from `main` with no
+changesets pending. The step finds the newest version or run in the data file and:
+
+- creates the release when every per-package tag of it exists on the same commit;
+- does nothing when the release exists, or when a per-package release (`@scope/name@1.2.0`, from
+  before the repository adopted the command) already covers the publish;
+- fails when only some tags exist or they point at different commits;
+- without tags, asks npm: it fails when a package is on npm at its version (or npm cannot be asked),
+  and does nothing when none is.
+
+## The docs changelog page
+
+`@noctcore/harness/release-notes` exports what a docs site needs to render the data file, for either
+shape:
+
+- `buildChangelogView(data, config)` arranges checked data into sections (a version or a run),
+  groups by kind, the upgrading list, and every anchor the page defines. It throws on an unknown
+  package or an anchor used twice.
+- The anchors: `v0.12.0` and `upgrading-to-v0.12.0` (fixed), `run-2026-12-02`,
+  `upgrading-run-2026-12-02` and one per published version such as `harness-v0.9.0` (independent),
+  and `v0.1.0-to-v0.3.0` for the block that sums up the earliest releases.
+- `renderInline(markdown)` renders a summary to safe HTML with no dependency: raw HTML becomes text
+  and a link keeps its target only for http(s), mailto, a site path or a fragment.
+- `publishedVersions`, `requiredAnchors`, `idsIn` and `pageProblems` are the build check: every
+  version in each package's `CHANGELOG.md` (from a given version up) must have its anchor on the
+  built page, and no id may appear twice.
+
+This site's own [changelog](/harness/changelog/) is built that way.
+
+## Adopting it
+
+1. Add `.noctcore/release-notes.json`, and set `changelog` in `.changeset/config.json` to
+   `@noctcore/harness/changesets-changelog`.
+2. Scripts: `"version-packages": "harness release-notes version"` (plus your lockfile refresh) as
+   the `version` input of `changesets/action`, `"check:changesets": "harness release-notes check"`
+   in the changeset workflow, and `"release-notes": "harness release-notes"`.
+3. Set `create-github-releases: false` and add the release step above.
+4. Run `harness release-notes backfill` once to record the history, write the summarised block for
+   the releases before it by hand, then `harness release-notes changelog`.
+5. For a docs page, copy this site's `site/src/components/changelog/` (`Changelog.astro`,
+   `Entry.astro`, `UpgradeList.astro`), `site/src/styles/changelog.css`,
+   `site/src/changelog/` (`releases.ts`, and `markdown.ts` for block Markdown), the page
+   `site/src/content/docs/changelog.mdx` and `site/scripts/changelog-checks.ts` with the call in
+   `check-build.ts`. The component renders either shape from the view.
