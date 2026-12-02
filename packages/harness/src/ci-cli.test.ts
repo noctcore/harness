@@ -1,6 +1,7 @@
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 import { describe, expect, test } from 'bun:test';
 
@@ -438,7 +439,7 @@ describe('nodeCiIO', () => {
   test('reads the process env and files, and returns null for a missing file', () => {
     const io = nodeCiIO();
     expect(io.env).toBe(process.env);
-    expect(io.read(new URL('../package.json', import.meta.url).pathname)).toContain(
+    expect(io.read(fileURLToPath(new URL('../package.json', import.meta.url)))).toContain(
       '@noctcore/harness',
     );
     expect(io.read('/definitely/not/here.json')).toBeNull();
