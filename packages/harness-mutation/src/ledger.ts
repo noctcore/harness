@@ -294,6 +294,86 @@ export function expiredEntries(
     );
 }
 
+/** A ledger entry's review date, in the shape the harness due-date scan lists. */
+export interface ILedgerDueEntry {
+  /** The ledger file. */
+  readonly source: string;
+  /** `<file> <mutator> -> <replacement>`: the mutant the entry accepts. */
+  readonly key: string;
+  /** The last day the entry holds (YYYY-MM-DD, UTC). */
+  readonly due: string;
+}
+
+/** What the due-date scan reads from one ledger: its dated entries, and everything it cannot date. */
+export interface ILedgerDue {
+  readonly entries: readonly ILedgerDueEntry[];
+  /** An unreadable ledger or an entry with no real `reviewBy` date: each is a failure, never skipped. */
+  readonly problems: readonly string[];
+}
+
+function readableName(value: unknown): string | null {
+  return typeof value === 'string' && value.trim() !== '' ? value : null;
+}
+
+/**
+ * The review dates of a ledger's text, for a scheduled early warning ahead of
+ * the day `reviewBy` turns every run red. It has the shape of the harness
+ * `collectDueEntries` result (`entries` and `problems`), so a due-date job
+ * joins the two lists and hands them to `dueReport`; this package does not
+ * depend on that one. Lenient where parseLedger is strict: one bad entry does
+ * not hide the others, and is reported with its position and, when they can
+ * be read, its file and mutator. Nothing is skipped silently.
+ */
+export function ledgerDueEntries(text: string, ledgerFile: string = LEDGER_FILE): ILedgerDue {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch (error) {
+    return {
+      entries: [],
+      problems: [
+        `${ledgerFile} is not JSON: ${error instanceof Error ? error.message : String(error)}`,
+      ],
+    };
+  }
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+    return { entries: [], problems: [`${ledgerFile} is not a JSON object`] };
+  }
+  const accepted = (parsed as Record<string, unknown>)['accepted'];
+  if (!Array.isArray(accepted)) {
+    return { entries: [], problems: [`${ledgerFile}: "accepted" is not an array`] };
+  }
+  const entries: ILedgerDueEntry[] = [];
+  const problems: string[] = [];
+  accepted.forEach((raw: unknown, index) => {
+    const where = `${ledgerFile}: accepted[${String(index)}]`;
+    if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+      problems.push(`${where} is not an object`);
+      return;
+    }
+    const entry = raw as Record<string, unknown>;
+    const file = readableName(entry['file']);
+    const mutator = readableName(entry['mutator']);
+    const replacement = readableName(entry['replacement']);
+    const named = file === null || mutator === null ? where : `${where} (${file} ${mutator})`;
+    const date = entry['reviewBy'];
+    if (typeof date !== 'string' || !isDay(date.trim())) {
+      problems.push(`${named} has no reviewBy date (YYYY-MM-DD)`);
+      return;
+    }
+    if (file === null || mutator === null) {
+      problems.push(`${where} names no file and mutator, so its reviewBy date cannot be listed`);
+      return;
+    }
+    entries.push({
+      source: ledgerFile,
+      key: `${file} ${mutator}${replacement === null ? '' : ` -> ${replacement}`}`,
+      due: date.trim(),
+    });
+  });
+  return { entries, problems };
+}
+
 /** `Stryker disable` in any spelling Stryker reads: it matches the word pair, whatever follows. */
 const DIRECTIVE = /\bStryker\s+disable\b/u;
 

@@ -9,6 +9,7 @@ import {
   directiveLines,
   expiredEntries,
   type IAcceptedMutant,
+  ledgerDueEntries,
   lineContext,
   parseLedger,
   staleEntries,
@@ -320,5 +321,97 @@ describe('describeMutant', () => {
       describeMutant(mutant({ lines: null, replacement: null })),
       'src/constants/safe-path.ts EqualityOperator',
     );
+  });
+});
+
+describe('ledgerDueEntries', () => {
+  const entry = (overrides: Record<string, unknown> = {}): Record<string, unknown> => ({
+    ...ENTRY,
+    ...overrides,
+  });
+  const ledger = (...entries: Record<string, unknown>[]): string =>
+    JSON.stringify({ accepted: entries });
+
+  it('lists every entry with its ledger, a key built from file, mutator and replacement, and its date', () => {
+    const due = ledgerDueEntries(
+      ledger(
+        entry({ reviewBy: '2026-12-07' }),
+        entry({ replacement: 'other', reviewBy: '2027-01-01' }),
+      ),
+      'pkg/mutation-ledger.json',
+    );
+    assert.deepEqual(due, {
+      entries: [
+        {
+          source: 'pkg/mutation-ledger.json',
+          key: 'src/constants/safe-path.ts EqualityOperator -> index <= value.length',
+          due: '2026-12-07',
+        },
+        {
+          source: 'pkg/mutation-ledger.json',
+          key: 'src/constants/safe-path.ts EqualityOperator -> other',
+          due: '2027-01-01',
+        },
+      ],
+      problems: [],
+    });
+  });
+
+  it('defaults the source to the ledger file name and lists an empty ledger as nothing', () => {
+    assert.deepEqual(ledgerDueEntries(ledger()), { entries: [], problems: [] });
+    assert.equal(ledgerDueEntries(ledger(entry())).entries[0]?.source, 'mutation-ledger.json');
+  });
+
+  it('reports a malformed entry with its position and name, and still lists the good ones', () => {
+    const due = ledgerDueEntries(
+      ledger(
+        entry({ reviewBy: 'soon' }),
+        entry({ reviewBy: '2026-02-30' }),
+        { file: 'src/b.ts', mutator: 'StringLiteral', reason: 'x' },
+        { reason: 'no date, no name' },
+        entry({ replacement: 'ok', reviewBy: '2026-12-07' }),
+      ),
+    );
+    assert.equal(due.entries.length, 1);
+    assert.deepEqual(due.problems, [
+      'mutation-ledger.json: accepted[0] (src/constants/safe-path.ts EqualityOperator) has no reviewBy date (YYYY-MM-DD)',
+      'mutation-ledger.json: accepted[1] (src/constants/safe-path.ts EqualityOperator) has no reviewBy date (YYYY-MM-DD)',
+      'mutation-ledger.json: accepted[2] (src/b.ts StringLiteral) has no reviewBy date (YYYY-MM-DD)',
+      'mutation-ledger.json: accepted[3] has no reviewBy date (YYYY-MM-DD)',
+    ]);
+  });
+
+  it('reports a dated entry that names no file or mutator instead of listing it under a blank key', () => {
+    const due = ledgerDueEntries(JSON.stringify({ accepted: [{ reviewBy: '2026-12-07' }] }));
+    assert.deepEqual(due.entries, []);
+    assert.deepEqual(due.problems, [
+      'mutation-ledger.json: accepted[0] names no file and mutator, so its reviewBy date cannot be listed',
+    ]);
+  });
+
+  it('reports an entry that is not an object', () => {
+    assert.deepEqual(ledgerDueEntries(JSON.stringify({ accepted: ['x', null, [1]] })).problems, [
+      'mutation-ledger.json: accepted[0] is not an object',
+      'mutation-ledger.json: accepted[1] is not an object',
+      'mutation-ledger.json: accepted[2] is not an object',
+    ]);
+  });
+
+  it('reports a ledger it cannot read as one problem, never as an empty ledger', () => {
+    assert.match(
+      ledgerDueEntries('{not json').problems[0] ?? '',
+      /^mutation-ledger\.json is not JSON: /u,
+    );
+    for (const text of ['[]', 'null', '3']) {
+      assert.deepEqual(ledgerDueEntries(text).problems, [
+        'mutation-ledger.json is not a JSON object',
+      ]);
+    }
+    assert.deepEqual(ledgerDueEntries('{"accepted": {}}').problems, [
+      'mutation-ledger.json: "accepted" is not an array',
+    ]);
+    assert.deepEqual(ledgerDueEntries('{}').problems, [
+      'mutation-ledger.json: "accepted" is not an array',
+    ]);
   });
 });
