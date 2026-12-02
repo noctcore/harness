@@ -1,5 +1,34 @@
 # @noctcore/harness
 
+## 0.9.0
+
+### Minor Changes
+
+- [#44](https://github.com/noctcore/harness/pull/44) [`e4bf44d`](https://github.com/noctcore/harness/commit/e4bf44db49e69fbdca1a1c910749866bd09500fa) Thanks [@Shironex](https://github.com/Shironex)! - Add `harness ci affected-base`, the ci helpers as a command a pipeline's first job runs before any
+  install: `npx --yes --ignore-scripts @noctcore/harness@<exact> ci affected-base --workflow ci.yml`.
+  It reads the event from the environment (falling back to the event payload), asks `api.github.com`
+  for the last successful push run with a timeout, and appends the `affectedEnvLines` to `GITHUB_ENV`
+  and base, flag, commit-from and commit-to to `GITHUB_OUTPUT`. The workflow, the workspace roots and
+  every variable and output name come from flags. Every failure (no token, an HTTP error, a timeout,
+  an unreachable sha) is a full run with the reason printed and exit 0. The command is its own bundle,
+  loaded only for `ci`, so the runner and every library subpath still make no network call; the
+  supply-chain test now scans every built file, shared chunks included.
+
+- [#43](https://github.com/noctcore/harness/pull/43) [`19160e7`](https://github.com/noctcore/harness/commit/19160e7b022490a95f3a304dc178304fc4cdf216) Thanks [@Shironex](https://github.com/Shironex)! - Add `harness precompress <dir> [--never <path>...] [--min-length n] [--check]` for image build
+  steps: it writes the `.br` copies like `precompressDir`, or with `--check` reports missing and stale
+  ones, and exits 1 when nothing is eligible. `parseServedEncoding` now accepts `precompress` options
+  and carries them on the encoding, so `servedSize`, `loadWebBuild`, `precompressedBody`,
+  `precompressDir` and `checkPrecompressed` share one serving profile and a file in `never` never
+  takes the brotli branch. Existing signatures keep working.
+
+### Patch Changes
+
+- [#44](https://github.com/noctcore/harness/pull/44) [`620893c`](https://github.com/noctcore/harness/commit/620893c8db6953ee2c59cf99ad0604e3c504bb31) Thanks [@Shironex](https://github.com/Shironex)! - `affectedBaseFrom` quotes each changed path it names in a full-run reason as a JSON string, so a
+  file name with a newline (a fork's pull request can add one) cannot start a new log line that a CI
+  runner reads as a workflow command. `harness ci affected-base` also escapes any CR or LF in a
+  printed line, and refuses a `GITHUB_REPOSITORY` with a `.` or `..` segment, which would point the
+  token-bearing request at another API path.
+
 ## 0.8.0
 
 ### Minor Changes
