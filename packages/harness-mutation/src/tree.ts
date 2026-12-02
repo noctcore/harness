@@ -42,8 +42,19 @@ export type KillTreePlan =
   | { readonly kind: 'group'; readonly pgid: number }
   | { readonly kind: 'taskkill'; readonly args: readonly string[] };
 
+/**
+ * A pid a tree can be led by. 0 and 1 would signal the caller's own group or
+ * every process, and a negative or fractional number is no pid at all.
+ */
+function assertTreePid(pid: number): void {
+  if (!Number.isInteger(pid) || pid <= 1) {
+    throw new RangeError(`${String(pid)} is not a pid a process tree can be stopped by`);
+  }
+}
+
 /** How a tree led by `pid` is ended on `platform`. */
 export function killTreePlan(pid: number, platform: NodeJS.Platform): KillTreePlan {
+  assertTreePid(pid);
   return platform === 'win32'
     ? { kind: 'taskkill', args: ['/pid', String(pid), '/t', '/f'] }
     : { kind: 'group', pgid: pid };
@@ -118,6 +129,7 @@ async function stopGroup(
   host: ITreeHost,
 ): Promise<boolean> {
   const { pid } = leader;
+  assertTreePid(pid);
   if (leader.hasExited() && !host.groupAlive(pid)) return true;
   signalGroup(host, pid, signal);
   if (await groupGone(host, pid, host.now() + graceMs)) return true;

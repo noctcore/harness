@@ -109,6 +109,18 @@ describe('the plan', () => {
   });
 });
 
+describe('a pid no tree can be stopped by', () => {
+  it('is refused before any group is signalled: 0 would be the caller own group', async () => {
+    for (const pid of [0, 1, -5, 2.5, Number.NaN]) {
+      const host = fakeHost({ platform: 'linux', alive: [0] });
+      await assert.rejects(stopTree(leader(pid), 'SIGTERM', host), RangeError);
+      assert.deepEqual(host.calls, []);
+      assert.throws(() => killTreePlan(pid, 'linux'), RangeError);
+      assert.throws(() => killTreePlan(pid, 'win32'), RangeError);
+    }
+  });
+});
+
 describe('stopTree on POSIX', () => {
   it('signals the whole group and is done once the group is gone', async () => {
     const host = fakeHost({ platform: 'linux', alive: [7], endsOn: ['SIGTERM'] });
