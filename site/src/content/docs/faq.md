@@ -50,9 +50,14 @@ the two GitHub Actions rules work with any package manager.
 
 ## Does the package make any network call?
 
-No. A test scans the built entry points for network imports and `fetch(`. The pinned-tools installer
-needs to download binaries, so it takes the download function from your repo instead of making the
-call itself.
+The runner, the rules and the library subpaths do not. A test scans every built file for network
+imports and `fetch(`. The pinned-tools installer needs to download binaries, so it takes the
+download function from your repo instead of making the call itself.
+
+The one exception is a command you run on purpose: `harness ci affected-base` asks `api.github.com`
+for the last successful push run of a workflow. It is a separate bundle that only the `ci` command
+loads, and the same test pins it to that host, a timeout and refused redirects. See
+[CI helpers](/harness/guides/ci-helpers/#before-any-install).
 
 ## Can a repo weaken a rule and still pass?
 

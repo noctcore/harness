@@ -12,6 +12,7 @@ harness lint-meta [options]    Run the portable lint-meta rules from the enumera
 harness catalog [options]      Write the registry's rule catalog (Markdown), or --check it
 harness precompress <dir> [options]
                                Write the .br copies a server's brotli_static sends, or --check them
+harness ci affected-base ...   Decide the base a CI run diffs against, before any install
 ```
 
 `check` is the default command, so `npx harness` alone runs the checks.
@@ -36,6 +37,14 @@ Flags with a value also accept `--flag=value`.
 The defaults fall back to the pre-0.6 `.nightcore/` location when only the old file exists, with a
 deprecation warning on stderr, and fail the run when both exist. See
 [Moving from .nightcore](/harness/guides/manifest-and-runner/#moving-from-nightcore).
+
+## `harness ci affected-base`
+
+`ci` takes its own flags, after the command: `--workflow <file>` (required), `--workspace-root`,
+`--dir`, `--base-var`, `--flag-var`, `--flag-value`, `--base-output`, `--flag-output`,
+`--from-output`, `--to-output` and `--timeout-ms`. It exits 0 whenever it wrote a decision (every
+failure is a full run with the reason printed) and 2 on a usage error. It is the only command that
+makes a network call. See [CI helpers](/harness/guides/ci-helpers/#before-any-install).
 
 ## Exit codes
 

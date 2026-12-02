@@ -18,8 +18,9 @@ import dueDates from '../../../../snippets/scripts/ci-due-dates.mts?raw';
   `expired_at`) are about to lapse, for a scheduled job that goes red ahead of the date.
 
 Like every module in the package, the functions are pure over the deps you hand them. Git runs
-through `nodeCiGitDeps(cwd)`, and the GitHub lookup is a function your repo writes: the package
-makes no network call.
+through `nodeCiGitDeps(cwd)`, and the GitHub lookup is a function your repo writes: the subpath
+makes no network call. A job that runs before any install can use the
+[`harness ci affected-base`](#before-any-install) command instead, which does the lookup itself.
 
 ## What stays in your repo
 
@@ -60,6 +61,76 @@ run is not a success, so the next run falls back to the last green one.
 `affectedEnvLines(decision)` returns the `GITHUB_ENV` lines: `TURBO_SCM_BASE=<sha>` and
 `TURBO_AFFECTED=--affected`, or both empty on a full run. Pass `baseVar`, `flagVar` and `flagValue`
 for another tool.
+
+## Before any install
+
+A pipeline's first job often decides the base and the commit range before it installs anything.
+That keeps it fast, and keeps dependency lifecycle scripts away from a token that can read CI data.
+`harness ci affected-base` is that job's step. The package has no runtime dependencies, so `npx`
+fetches only the package itself, and `--ignore-scripts` runs no lifecycle script:
+
+```yaml
+plan:
+  runs-on: ubuntu-24.04
+  permissions:
+    contents: read
+    actions: read # the lookup reads workflow runs
+  outputs:
+    base: ${{ steps.base.outputs.base }}
+    flag: ${{ steps.base.outputs.flag }}
+    commit-from: ${{ steps.base.outputs.commit-from }}
+    commit-to: ${{ steps.base.outputs.commit-to }}
+  steps:
+    - uses: actions/checkout@<sha> # v6
+      with:
+        fetch-depth: 0 # the base must be reachable
+        persist-credentials: false
+    - uses: actions/setup-node@<sha> # v6
+      with:
+        node-version: 22
+    - name: Decide the affected base
+      id: base
+      run: npx --yes --ignore-scripts @noctcore/harness@<exact> ci affected-base --workflow ci.yml
+      env:
+        GITHUB_TOKEN: ${{ github.token }}
+```
+
+Pin an exact version (or a tarball whose hash you check): this step holds a token.
+
+```
+affected base: push: diffing against the last successful push run's head <green> (previous tip was <before>)
+  TURBO_SCM_BASE=<green>
+  TURBO_AFFECTED=--affected
+commit range: <green>..HEAD (push: every commit since the last successful push run's head <green>)
+```
+
+It reads `GITHUB_EVENT_NAME`, `GITHUB_REPOSITORY`, `GITHUB_REF_NAME` and `GITHUB_TOKEN`, plus
+`PR_BASE_SHA`, `PR_HEAD_SHA` and `PUSH_BEFORE_SHA`; each of the last three falls back to the event
+payload at `GITHUB_EVENT_PATH` when unset. On push it asks `api.github.com` for the latest
+successful push run of the workflow on the branch, then decides exactly as `chooseBase` and
+`affectedBaseFrom` do. It appends `affectedEnvLines` to `GITHUB_ENV`, and to `GITHUB_OUTPUT` the
+base, the flag and the `commitRange` ends:
+
+| Flag | Default | Meaning |
+|---|---|---|
+| `--workflow <file>` | required | The workflow file name (`ci.yml`) or numeric id whose last green push run is the base. |
+| `--workspace-root <dir>` | `apps`, `packages` | A folder whose direct children are workspaces. Repeat it, or separate with commas. |
+| `--dir <path>` | current directory | The checkout git runs in. |
+| `--base-var`, `--flag-var`, `--flag-value` | `TURBO_SCM_BASE`, `TURBO_AFFECTED`, `--affected` | The `GITHUB_ENV` names and the flag on a filtered run. |
+| `--base-output`, `--flag-output` | `base`, `flag` | The output names for the base sha and the flag (empty on a full run). |
+| `--from-output`, `--to-output` | `commit-from`, `commit-to` | The output names for the commit range. |
+| `--timeout-ms <ms>` | `15000` | How long the GitHub lookup may take. |
+
+| Exit | When |
+|---|---|
+| `0` | A decision was written. No token, an HTTP error, a timeout, a response of the wrong shape, a sha this clone cannot reach or a diff git cannot list is a full run, and the reason is printed. |
+| `2` | A usage error: no `--workflow`, an unknown flag, a variable name that is not one. |
+
+The token goes in the request's `authorization` header and nowhere else: not in the URL, and not in
+any printed line (an error message that carried it would print `***`). Redirects are refused, so
+the request cannot reach another host. This is the only network call in the package, and it lives in
+its own bundle that only the `ci` command loads; a test pins the built file to `api.github.com`, a
+timeout and refused redirects, and checks that no other built file calls `fetch`.
 
 ## Commitlint range
 

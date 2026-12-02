@@ -15,8 +15,9 @@
     <div class="nc-rule">
       <dt><span class="nc-rule__no">No</span> network call</dt>
       <dd>
-        The package reads what is committed and nothing else. The one download, for pinned binaries in CI,
-        goes through a function your repo passes in.
+        The runner reads what is committed and nothing else. The one download, for pinned binaries in CI,
+        goes through a function your repo passes in; the one request, the opt-in CI base lookup, lives in
+        its own bundle.
       </dd>
     </div>
     <div class="nc-rule">

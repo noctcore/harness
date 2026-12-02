@@ -46,7 +46,9 @@ be met, you hear why and when.
 
 - A network call from the published package: any request the runner, a rule or a pinned-tools
   function makes on its own. The only download is the `download` function a consuming repo passes
-  to `nodeFetchDeps`.
+  to `nodeFetchDeps`, and the only request is `harness ci affected-base` asking `api.github.com`
+  for the last successful push run. That command leaking its token (into a URL, a log line or a
+  redirect) or reaching any other host counts too.
 - Code execution the repo did not commit: the `lint-meta` loader importing any file other than the
   one registry it resolved, or the runner executing something other than the `command` strings in
   the manifest it read.

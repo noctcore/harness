@@ -130,11 +130,13 @@ the manifest, writing a rule, baselines and each rule's config.
 
 ## Design principles
 
-- **No network in the package.** The runner reads only what is committed in the repo it checks: no
+- **No network in the runner.** The runner reads only what is committed in the repo it checks: no
   telemetry, no rule fetching, no self-update. The one download in the pinned-tools subpath goes
   through a `download` function the consuming repo passes in, so its origin and timeout are
-  reviewed there. A test scans the built entry points for `http`, `https`, `net`, `dns` and
-  `tls` imports and for any `fetch(` call.
+  reviewed there. The one request, `harness ci affected-base` asking `api.github.com` for the last
+  green run, lives in its own bundle that only that command loads. A test scans every built file
+  for `http`, `https`, `net`, `dns` and `tls` imports and for any `fetch(` call outside that bundle,
+  and pins that bundle to `api.github.com` with a timeout.
 - **Zero runtime dependencies.** `node:*` builtins only, so there is nothing to audit or pin. A
   TypeScript registry loads through Node's own type stripping (Node 22.18 or later), not a bundled
   transpiler.
