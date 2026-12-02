@@ -192,6 +192,35 @@ describe('runCiCli affected-base on push', () => {
     expect(run.out[0]).toContain('changes outside the workspaces (apps/*, packages/*)');
   });
 
+  test.each(['../..', 'acme/..', '../users', './x'])(
+    'a repository of %j is refused: a full run, no request, exit 0',
+    async (repo) => {
+      const run = setup({ env: { ...PUSH_ENV, GITHUB_REPOSITORY: repo } });
+      expect(await runCiCli(WORKFLOW, run.io)).toBe(0);
+      expect(run.fetches).toHaveLength(0);
+      expect(run.out[0]).toContain('is not owner/name');
+      expect(lines(run, '/gh/env')).toEqual(['TURBO_SCM_BASE=', 'TURBO_AFFECTED=']);
+    },
+  );
+
+  test('a file name with a newline and :: cannot inject a workflow command', async () => {
+    const evil = 'x\n::error::pwned\r\n::stop-commands::token';
+    const run = setup({ changed: [evil, 'turbo.json'] });
+    expect(await runCiCli(WORKFLOW, run.io)).toBe(0);
+    const printed = [...run.out, ...run.err].join('\n').split(/\r?\n|\r/u);
+    expect(printed.filter((line) => line.startsWith('::'))).toEqual([]);
+    expect(run.out[0]).toContain('"x\\n::error::pwned\\r\\n::stop-commands::token"');
+    expect(lines(run, '/gh/env')).toEqual(['TURBO_SCM_BASE=', 'TURBO_AFFECTED=']);
+  });
+
+  test('a raw newline anywhere in a printed line is escaped', async () => {
+    const leaky: FetchLike = () => Promise.reject(new Error('boom\n::error::x'));
+    const run = setup({ fetch: leaky });
+    expect(await runCiCli(WORKFLOW, run.io)).toBe(0);
+    expect(run.out[0]).toContain('boom\\n::error::x');
+    expect(run.out.every((line) => !/[\r\n]/u.test(line))).toBe(true);
+  });
+
   test('no token: a full run, the reason printed, no request, exit 0', async () => {
     const run = setup({ env: { ...PUSH_ENV, GITHUB_TOKEN: '' } });
     expect(await runCiCli(WORKFLOW, run.io)).toBe(0);

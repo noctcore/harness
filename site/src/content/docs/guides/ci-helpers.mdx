@@ -52,7 +52,8 @@ Then, for a candidate base, a full run also follows when git cannot list the dif
 path is outside a real workspace: a direct child of a workspace root (`apps` and `packages` by
 default, `workspaceRoots` to change them) that has a `package.json`. A root config, the lockfile or a
 stray folder is invisible to a workspace filter, so it runs everything. The reason names the first
-five such paths.
+five such paths, each quoted as a JSON string, so a newline in a file name cannot start a new log
+line.
 
 Why not the previous tip? Push A then push B while A's run is pending replaces A's run, and a base
 of A would test only A..B: A's changes never got a completed run. A failed, cancelled or replaced

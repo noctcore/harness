@@ -144,7 +144,12 @@ export function affectedBaseFrom(
     const roots = (options.workspaceRoots ?? DEFAULT_WORKSPACE_ROOTS)
       .map((root) => `${trimSlashes(root)}/*`)
       .join(', ');
-    const shown = outside.slice(0, SHOWN_PATHS).join(', ');
+    // Quoted: a path is attacker-chosen text on a fork's pull request, and a raw newline in it
+    // would start a new log line, which a CI runner can read as a command (`::error::`).
+    const shown = outside
+      .slice(0, SHOWN_PATHS)
+      .map((path) => JSON.stringify(path))
+      .join(', ');
     const more =
       outside.length > SHOWN_PATHS ? ` and ${String(outside.length - SHOWN_PATHS)} more` : '';
     return {

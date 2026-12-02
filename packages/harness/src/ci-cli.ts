@@ -241,7 +241,12 @@ export function affectedOutputLines(
 async function affectedBase(args: CiArgs, io: CiCliIO): Promise<number> {
   const token = io.env.GITHUB_TOKEN ?? '';
   // Belt and braces: no printed line may carry the token, whatever an error message holds.
-  const redact = (line: string): string => (token === '' ? line : line.split(token).join('***'));
+  // Every printed line stays one line: a raw CR or LF (from a path, a ref or an error) would start
+  // a new log line that a CI runner can read as a workflow command such as `::error::`.
+  const redact = (line: string): string =>
+    (token === '' ? line : line.split(token).join('***'))
+      .replace(/\r/gu, '\\r')
+      .replace(/\n/gu, '\\n');
   const say = (line: string): void => io.stdout(redact(line));
   const warn = (line: string): void => io.stderr(redact(line));
 

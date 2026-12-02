@@ -113,13 +113,20 @@ describe('decideAffectedBase on push', () => {
     const decision = await decideAffectedBase(push(), deps({ changedFiles: () => changed }));
     expect(decision.kind).toBe('full');
     expect(decision.reason).toContain('(apps/*, packages/*)');
-    expect(decision.reason).toContain('turbo.json, a, b, c, d and 2 more');
+    expect(decision.reason).toContain('"turbo.json", "a", "b", "c", "d" and 2 more');
   });
 
   test('names every outside path when there are five or fewer', async () => {
     const decision = await decideAffectedBase(push(), deps({ changedFiles: () => ['README.md'] }));
-    expect(decision.reason).toContain('(README.md)');
+    expect(decision.reason).toContain('("README.md")');
     expect(decision.reason).not.toContain('more');
+  });
+
+  test('quotes each outside path, so a newline in a file name cannot start a log line', async () => {
+    const evil = 'x\n::error::pwned\r\n::stop-commands::t';
+    const decision = await decideAffectedBase(push(), deps({ changedFiles: () => [evil] }));
+    expect(decision.reason).toContain(JSON.stringify(evil));
+    expect(decision.reason).not.toMatch(/[\r\n]/u);
   });
 
   test('keeps the base when every change is inside a workspace', async () => {
