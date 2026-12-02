@@ -42,8 +42,12 @@ export {
   COULD_NOT_START,
   finishVerdict,
   type IFinishedVerdict,
+  type IFinishOptions,
   type INodeMutationOptions,
   installedFrom,
+  type ISignalSource,
+  type ISpawnStrykerOptions,
+  type IStrykerChild,
   nodeMutationDeps,
   spawnStryker,
   strykerBin,
@@ -83,6 +87,19 @@ export {
   reusesResults,
   runMutation,
 } from './run.js';
+export {
+  INTERRUPT_SIGNALS,
+  type InterruptSignal,
+  type ITreeHost,
+  type ITreeLeader,
+  type KillTreePlan,
+  killTreePlan,
+  nodeTreeHost,
+  signalExitCode,
+  STOP_GRACE_MS,
+  stopTree,
+  treeSpawnOptions,
+} from './tree.js';
 export {
   conservativeScore,
   exitCodeFor,

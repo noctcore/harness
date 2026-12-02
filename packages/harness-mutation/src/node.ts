@@ -1,11 +1,20 @@
-import { spawn, spawnSync } from 'node:child_process';
+import { spawn, type SpawnOptions, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { constants } from 'node:os';
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 import type { IMutationDeps, IStrykerExit } from './run.js';
+import {
+  INTERRUPT_SIGNALS,
+  type InterruptSignal,
+  type ITreeHost,
+  nodeTreeHost,
+  signalExitCode,
+  STOP_GRACE_MS,
+  stopTree,
+  treeSpawnOptions,
+} from './tree.js';
 import { exitCodeFor, type IMutationVerdict, verdictLine } from './verdict.js';
 
 /*
@@ -21,8 +30,6 @@ export const COULD_NOT_START = 127;
 
 /** Room for the zero-context diff of a large change; past it git's status is non-zero and the run is blocked. */
 const GIT_OUTPUT_LIMIT = 256 * 1024 * 1024;
-
-const FORWARDED_SIGNALS = ['SIGINT', 'SIGTERM'] as const;
 
 export interface INodeMutationOptions {
   /**
@@ -63,48 +70,141 @@ export function strykerBin(packageDir: string): string | null {
   }
 }
 
-/** The exit code a shell gives a child that `signal` ended: 128 plus its number. */
-function signalExit(signal: NodeJS.Signals): number {
-  return 128 + (constants.signals[signal] ?? 0);
+/** The child process as spawnStryker uses it; a real ChildProcess is one. */
+export interface IStrykerChild {
+  readonly pid: number | undefined;
+  readonly stdout: NodeJS.ReadableStream | null;
+  readonly stderr: NodeJS.ReadableStream | null;
+  readonly exitCode: number | null;
+  readonly signalCode: NodeJS.Signals | null;
+  on(event: 'error', listener: (error: Error) => void): unknown;
+  on(
+    event: 'close',
+    listener: (code: number | null, signal: NodeJS.Signals | null) => void,
+  ): unknown;
+  once(event: 'exit', listener: () => void): unknown;
+}
+
+/** The process whose signals interrupt a run. */
+export interface ISignalSource {
+  on(signal: InterruptSignal, listener: () => void): unknown;
+  off(signal: InterruptSignal, listener: () => void): unknown;
+}
+
+/** What spawnStryker touches besides the child itself; every field is for a test to replace. */
+export interface ISpawnStrykerOptions {
+  /** Starts the child. Defaults to `child_process.spawn`. */
+  readonly spawn?: (
+    command: string,
+    args: readonly string[],
+    options: SpawnOptions,
+  ) => IStrykerChild;
+  /** The operating system seam of the tree stop. Defaults to the real one. */
+  readonly host?: ITreeHost;
+  /** Where signals come from. Defaults to `process`. */
+  readonly signals?: ISignalSource;
+  /** How long a tree gets to end on its signal before it is killed. Defaults to {@link STOP_GRACE_MS}. */
+  readonly graceMs?: number;
+  /** Where notes about an interrupt go. Defaults to `console.error`. */
+  readonly note?: (line: string) => void;
+}
+
+function runTaskkill(args: readonly string[]): void {
+  spawnSync('taskkill', [...args], { stdio: 'ignore', windowsHide: true });
 }
 
 /**
  * Run the Stryker bin under the current Node with `cwd`, streaming or
- * capturing its output. SIGINT and SIGTERM sent to this process are passed on
- * to it, so an interrupted CI job ends Stryker as well, and the run reads as
- * ended by a signal (blocked), never as a result.
+ * capturing its output. The child leads a process group of its own on POSIX,
+ * so a terminal's Ctrl-C reaches this process alone and this decides what
+ * happens to Stryker. SIGINT, SIGTERM and SIGHUP sent to this process stop the
+ * whole tree Stryker started (the group, then SIGKILL after a grace period;
+ * `taskkill /T /F` on Windows) and the result names the signal in
+ * `interrupted`: the run reads as interrupted (blocked), never as a result.
+ * A child that ended on its own has its leftover group members stopped too.
  */
 export function spawnStryker(
   bin: string,
   args: readonly string[],
   cwd: string,
   capture: boolean,
+  options: ISpawnStrykerOptions = {},
 ): Promise<IStrykerExit> {
+  const host = options.host ?? nodeTreeHost(runTaskkill);
+  const signals: ISignalSource = options.signals ?? process;
+  const graceMs = options.graceMs ?? STOP_GRACE_MS;
+  const note = options.note ?? ((line: string) => console.error(line));
+  const start =
+    options.spawn ?? ((command, argv, spawnOptions) => spawn(command, [...argv], spawnOptions));
   return new Promise((resolvePromise) => {
-    const child = spawn(process.execPath, [bin, ...args], {
+    const child = start(process.execPath, [bin, ...args], {
       cwd,
       stdio: capture ? ['ignore', 'pipe', 'pipe'] : 'inherit',
-      windowsHide: true,
+      ...treeSpawnOptions(host.platform),
     });
     const chunks: string[] = [];
     child.stdout?.setEncoding('utf8').on('data', (chunk: string) => chunks.push(chunk));
     child.stderr?.setEncoding('utf8').on('data', (chunk: string) => chunks.push(chunk));
-    const forward = (signal: NodeJS.Signals): void => {
-      child.kill(signal);
+    let exited = false;
+    const exit = new Promise<void>((resolveExit) => {
+      child.once('exit', () => {
+        exited = true;
+        resolveExit();
+      });
+    });
+    const stop = (signal: NodeJS.Signals): Promise<boolean> => {
+      const { pid } = child;
+      if (pid === undefined) return Promise.resolve(true);
+      return stopTree({ pid, hasExited: () => exited, exited: exit }, signal, host, graceMs);
     };
-    for (const signal of FORWARDED_SIGNALS) process.on(signal, forward);
+    let interrupted: InterruptSignal | null = null;
     let settled = false;
-    const settle = (exitCode: number): void => {
+    const listeners = INTERRUPT_SIGNALS.map((signal) => {
+      const listener = (): void => {
+        if (interrupted !== null) {
+          note(`${signal} ignored, still stopping Stryker after ${interrupted}`);
+          return;
+        }
+        interrupted = signal;
+        note(`${signal}: stopping Stryker and everything it started`);
+        // A stop that fails must still end the run: it is interrupted either way.
+        void stop(signal)
+          .catch((error: unknown) => {
+            note(
+              `could not stop Stryker's tree: ${error instanceof Error ? error.message : String(error)}`,
+            );
+            return false;
+          })
+          .then((gone) => {
+            if (!gone) note('something Stryker started is still running after SIGKILL');
+            settle(signalExitCode(signal), signal);
+          });
+      };
+      signals.on(signal, listener);
+      return { signal, listener };
+    });
+    function settle(exitCode: number, signal: InterruptSignal | null): void {
       if (settled) return;
       settled = true;
-      for (const signal of FORWARDED_SIGNALS) process.off(signal, forward);
-      resolvePromise({ exitCode, output: capture ? chunks.join('') : null });
-    };
+      for (const { signal: name, listener } of listeners) signals.off(name, listener);
+      resolvePromise({
+        exitCode,
+        output: capture ? chunks.join('') : null,
+        ...(signal === null ? {} : { interrupted: signal }),
+      });
+    }
     child.on('error', () => {
-      settle(COULD_NOT_START);
+      settle(COULD_NOT_START, interrupted);
+    });
+    child.once('exit', () => {
+      // Workers a Stryker that ended on its own left behind end with it.
+      if (interrupted === null && host.platform !== 'win32' && child.pid !== undefined) {
+        if (host.groupAlive(child.pid)) void stop('SIGTERM');
+      }
     });
     child.on('close', (code, signal) => {
-      settle(signal !== null ? signalExit(signal) : (code ?? COULD_NOT_START));
+      if (interrupted !== null) return; // the interrupt settles once the tree is gone
+      settle(signal !== null ? signalExitCode(signal) : (code ?? COULD_NOT_START), null);
     });
   });
 }
@@ -165,17 +265,35 @@ export interface IFinishedVerdict {
   readonly exitCode: number;
 }
 
+export interface IFinishOptions {
+  /**
+   * Exit 128 plus the signal's number (130 for SIGINT, 143 for SIGTERM, 129
+   * for SIGHUP) for a run an interrupt ended, the code a shell gives a
+   * process a signal ended, instead of 2. Off by default: an interrupted run
+   * is a blocked one.
+   */
+  readonly exitOnInterrupt?: boolean;
+}
+
 /**
  * How a run leaves the process: its last lines, then its exit code. Print the
  * lines and set `process.exitCode`; do not call `process.exit`, which can cut
  * off output still in a pipe (the verdict line included).
  */
-export function finishVerdict(checkId: string, verdict: IMutationVerdict): IFinishedVerdict {
+export function finishVerdict(
+  checkId: string,
+  verdict: IMutationVerdict,
+  options: IFinishOptions = {},
+): IFinishedVerdict {
+  const interrupted =
+    options.exitOnInterrupt === true && verdict.interrupted !== undefined
+      ? verdict.interrupted
+      : null;
   return {
     lines: [
       ...(verdict.details ?? []).map((detail) => `  - ${detail}`),
       verdictLine(checkId, verdict),
     ],
-    exitCode: exitCodeFor(verdict.status),
+    exitCode: interrupted === null ? exitCodeFor(verdict.status) : signalExitCode(interrupted),
   };
 }

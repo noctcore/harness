@@ -15,7 +15,6 @@
  * record-only: a complete run passes whatever its score, and the score goes
  * into the reason.
  */
-
 import {
   ambiguousEntries,
   describeMutant,
@@ -27,6 +26,7 @@ import {
   switchedOff,
 } from './ledger.js';
 import { type IRatchetOptions, judgeScore } from './ratchet.js';
+import type { InterruptSignal } from './tree.js';
 
 export type MutationStatus = 'passed' | 'failed' | 'blocked';
 
@@ -37,6 +37,8 @@ export interface IMutationVerdict {
   readonly details?: readonly string[];
   /** The baseline score to write, when this was an accepted run. */
   readonly write?: number;
+  /** The signal that interrupted the run; set only on a blocked verdict. */
+  readonly interrupted?: InterruptSignal;
 }
 
 export interface IMutationTally {

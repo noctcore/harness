@@ -105,6 +105,8 @@ interface IWorldOptions {
   /** What Stryker "writes" to the report file, or null when it writes none. */
   readonly strykerWrites?: string | null;
   readonly strykerExit?: number;
+  /** The signal that interrupted the Stryker run, as the real deps report it. */
+  readonly strykerInterrupted?: 'SIGINT' | 'SIGTERM' | 'SIGHUP';
   /** What Stryker "prints" in a captured run; by default the count that fits the run it was given. */
   readonly strykerOutput?: string | null;
   readonly baseline?: string;
@@ -194,6 +196,9 @@ function world(options: IWorldOptions = {}): IWorld {
       return Promise.resolve({
         exitCode: options.strykerExit ?? 0,
         output: capture ? output : null,
+        ...(options.strykerInterrupted === undefined
+          ? {}
+          : { interrupted: options.strykerInterrupted }),
       });
     },
     git,
@@ -963,6 +968,50 @@ describe('runMutation: the changed-line run', () => {
     const api = await runMutation(request({ ...CHANGED, target: apiTarget() }), world().deps);
     assert.equal(api.verdict.status, 'blocked');
     assert.match(api.verdict.reason, /mutation-server has no changed-line run/u);
+  });
+});
+
+describe('runMutation: an interrupt', () => {
+  it('is a blocked verdict naming the signal, from a whole-package run, with nothing judged or written', async () => {
+    const run = world({
+      strykerWrites: report(8, 2),
+      strykerExit: 130,
+      strykerInterrupted: 'SIGINT',
+      baseline: JSON.stringify({ score: 80 }),
+    });
+    const { verdict } = await runMutation({ target: LIB, accept: true }, run.deps);
+    assert.deepEqual(verdict, {
+      status: 'blocked',
+      reason: 'interrupted by SIGINT',
+      interrupted: 'SIGINT',
+    });
+    assert.equal(run.files.get(BASELINE), JSON.stringify({ score: 80 }));
+    assert.equal(
+      run.log.some((line) => line.startsWith('wrote ')),
+      false,
+    );
+  });
+
+  it('is a blocked verdict naming the signal, from a changed-line run', async () => {
+    const run = world({
+      strykerWrites: report(8, 0),
+      strykerExit: 129,
+      strykerInterrupted: 'SIGHUP',
+      diff: [
+        'diff --git a/packages/lib/src/a.ts b/packages/lib/src/a.ts',
+        '--- a/packages/lib/src/a.ts',
+        '+++ b/packages/lib/src/a.ts',
+        '@@ -1,0 +2 @@',
+        '+const x = 1;',
+        '',
+      ].join('\n'),
+      tracked: ['packages/lib/src/a.ts'],
+      files: { [join(SHARED, 'src', 'a.ts')]: 'a\nconst x = 1;\n' },
+    });
+    const { verdict } = await runMutation({ target: LIB, changed: {} }, run.deps);
+    assert.equal(verdict.status, 'blocked');
+    assert.equal(verdict.reason, 'interrupted by SIGHUP');
+    assert.equal(verdict.interrupted, 'SIGHUP');
   });
 });
 

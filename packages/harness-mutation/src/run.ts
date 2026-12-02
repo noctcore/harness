@@ -24,6 +24,7 @@ import {
   parseBaseline,
   serializeBaseline,
 } from './ratchet.js';
+import type { InterruptSignal } from './tree.js';
 import { type IConfigFacts, type IMutationVerdict, judgeRun, preflight } from './verdict.js';
 
 /*
@@ -208,6 +209,8 @@ export interface IStrykerExit {
   readonly exitCode: number;
   /** Everything it printed, when the caller asked for it to be captured; else null. */
   readonly output: string | null;
+  /** The signal this process was interrupted by, after which Stryker's whole tree was stopped. */
+  readonly interrupted?: InterruptSignal;
 }
 
 export interface IMutationDeps {
@@ -337,7 +340,12 @@ async function strykerRun(
 
   deps.log(`$ stryker ${args.join(' ')} (in ${relative(deps.root, packageDir) || '.'})`);
   const startedAt = deps.now();
-  const { exitCode, output } = await deps.stryker(packageDir, args, capture);
+  const { exitCode, output, interrupted } = await deps.stryker(packageDir, args, capture);
+  if (interrupted !== undefined) {
+    return {
+      verdict: { status: 'blocked', reason: `interrupted by ${interrupted}`, interrupted },
+    };
+  }
   const durationMs = deps.now() - startedAt;
   const report = deps.readFile(reportFile);
   if (report !== null) {

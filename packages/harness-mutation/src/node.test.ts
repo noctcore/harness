@@ -1,5 +1,14 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { EventEmitter } from 'node:events';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -9,10 +18,12 @@ import {
   COULD_NOT_START,
   finishVerdict,
   installedFrom,
+  type IStrykerChild,
   nodeMutationDeps,
   spawnStryker,
   strykerBin,
 } from './node.js';
+import type { ITreeHost } from './tree.js';
 
 /*
  * The real I/O, against a temp directory with a fake `@stryker-mutator/core`:
@@ -192,5 +203,282 @@ describe('nodeMutationDeps', () => {
     }).stryker(dir, ['run'], true);
     assert.deepEqual(off, { exitCode: COULD_NOT_START, output: null });
     assert.equal(logged[1], 'Stryker not started: noStryker is set');
+  });
+});
+
+/*
+ * An interrupt, against a fake Stryker that starts a grandchild: the stop has
+ * to end the whole tree, not only the process spawnStryker started. The signal
+ * is delivered by emitting it on a private emitter, so no test signals itself.
+ */
+
+const POSIX = process.platform !== 'win32';
+
+/** A Stryker bin that starts a grandchild (pid written to `argv[2]`), then waits. */
+function grandchildScript(grandchildBody: string): string {
+  return [
+    "const { spawn } = require('node:child_process');",
+    "const { writeFileSync } = require('node:fs');",
+    `const grandchild = spawn(process.execPath, ['-e', ${JSON.stringify(grandchildBody)}, process.argv[2] + '.ready'], { stdio: 'ignore' });`,
+    'writeFileSync(process.argv[2], String(grandchild.pid));',
+    'setInterval(() => {}, 1000);',
+    '',
+  ].join('\n');
+}
+
+const READY = "require('node:fs').writeFileSync(process.argv[1], 'ready');";
+const WAIT_FOREVER = `${READY} setInterval(() => {}, 1000);`;
+const IGNORE_SIGTERM = `process.on('SIGTERM', () => {}); process.on('SIGHUP', () => {}); ${READY} setInterval(() => {}, 1000);`;
+
+/** Whether the fake Stryker wrote the grandchild's pid and the grandchild reported itself ready. */
+function started(pidFile: string): boolean {
+  return (
+    existsSync(`${pidFile}.ready`) && existsSync(pidFile) && readFileSync(pidFile, 'utf8') !== ''
+  );
+}
+
+function alive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function until(done: () => boolean, what: string): Promise<void> {
+  const deadline = Date.now() + 15_000;
+  while (!done()) {
+    if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+}
+
+async function interruptedRun(
+  grandchildBody: string,
+  signal: 'SIGINT' | 'SIGTERM' | 'SIGHUP',
+  graceMs: number,
+): Promise<{
+  result: Awaited<ReturnType<typeof spawnStryker>>;
+  grandchild: number;
+  notes: string[];
+  stoppedInMs: number;
+}> {
+  const dir = packageWithStryker(grandchildScript(grandchildBody));
+  const bin = strykerBin(dir);
+  assert.ok(bin !== null);
+  const pidFile = join(dir, 'grandchild.pid');
+  const signals = new EventEmitter();
+  const notes: string[] = [];
+  const running = spawnStryker(bin, [pidFile], dir, true, {
+    signals,
+    graceMs,
+    note: (line) => notes.push(line),
+  });
+  await until(() => started(pidFile), 'the grandchild to be ready');
+  const grandchild = Number(readFileSync(pidFile, 'utf8'));
+  assert.ok(alive(grandchild), 'the grandchild runs before the interrupt');
+  const sent = Date.now();
+  signals.emit(signal);
+  const result = await running;
+  const stoppedInMs = Date.now() - sent;
+  assert.equal(signals.listenerCount(signal), 0, 'the listeners are taken off again');
+  return { result, grandchild, notes, stoppedInMs };
+}
+
+describe('spawnStryker: an interrupt stops the whole tree', () => {
+  for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) {
+    it(`${signal} ends Stryker and its grandchild, and the result names the signal`, async () => {
+      if (!POSIX) return; // The Windows branch is proven through the fake host in tree.test.ts.
+      const { result, grandchild, notes } = await interruptedRun(WAIT_FOREVER, signal, 5_000);
+      assert.equal(result.interrupted, signal);
+      assert.equal(result.exitCode, signal === 'SIGINT' ? 130 : signal === 'SIGTERM' ? 143 : 129);
+      assert.equal(alive(grandchild), false, 'no descendant survives the interrupt');
+      assert.ok(notes.some((line) => line.startsWith(`${signal}:`)));
+    });
+  }
+
+  it('kills a grandchild that ignores the signal once the grace period is over', async () => {
+    if (!POSIX) return;
+    const { result, grandchild, stoppedInMs } = await interruptedRun(
+      IGNORE_SIGTERM,
+      'SIGTERM',
+      300,
+    );
+    assert.equal(result.interrupted, 'SIGTERM');
+    assert.equal(alive(grandchild), false, 'SIGKILL ended what SIGTERM could not');
+    assert.ok(stoppedInMs >= 300, 'the grace period was waited out first');
+  });
+
+  it('ignores a second signal while it is still stopping', async () => {
+    if (!POSIX) return;
+    const dir = packageWithStryker(grandchildScript(IGNORE_SIGTERM));
+    const bin = strykerBin(dir);
+    assert.ok(bin !== null);
+    const pidFile = join(dir, 'grandchild.pid');
+    const signals = new EventEmitter();
+    const notes: string[] = [];
+    const running = spawnStryker(bin, [pidFile], dir, false, {
+      signals,
+      graceMs: 300,
+      note: (line) => notes.push(line),
+    });
+    await until(() => started(pidFile), 'the grandchild to be ready');
+    signals.emit('SIGTERM');
+    signals.emit('SIGINT');
+    const result = await running;
+    assert.equal(result.interrupted, 'SIGTERM');
+    assert.ok(
+      notes.some((line) => line === 'SIGINT ignored, still stopping Stryker after SIGTERM'),
+    );
+    assert.equal(alive(Number(readFileSync(pidFile, 'utf8'))), false);
+  });
+
+  it('puts the child in a process group of its own, so a terminal Ctrl-C reaches only this process', async () => {
+    if (!POSIX) return;
+    const dir = packageWithStryker(
+      "process.stdout.write(String(process.pid) + ' ' + require('node:child_process').execFileSync('ps', ['-o', 'pgid=', '-p', String(process.pid)], { encoding: 'utf8' }).trim());\n",
+    );
+    const bin = strykerBin(dir);
+    assert.ok(bin !== null);
+    const [pid, pgid] = (await spawnStryker(bin, [], dir, true)).output?.split(' ') ?? [];
+    assert.equal(pgid, pid);
+  });
+
+  it('stops workers a Stryker that ended on its own left behind', async () => {
+    if (!POSIX) return;
+    const dir = packageWithStryker(
+      [
+        "const { spawn } = require('node:child_process');",
+        "const { writeFileSync } = require('node:fs');",
+        `const grandchild = spawn(process.execPath, ['-e', ${JSON.stringify(WAIT_FOREVER)}, process.argv[2] + '.ready'], { stdio: 'ignore' });`,
+        'grandchild.unref();',
+        'writeFileSync(process.argv[2], String(grandchild.pid));',
+        '',
+      ].join('\n'),
+    );
+    const bin = strykerBin(dir);
+    assert.ok(bin !== null);
+    const pidFile = join(dir, 'grandchild.pid');
+    const result = await spawnStryker(bin, [pidFile], dir, false);
+    assert.deepEqual(result, { exitCode: 0, output: null });
+    const grandchild = Number(readFileSync(pidFile, 'utf8'));
+    await until(() => !alive(grandchild), 'the leftover worker to be stopped');
+  });
+});
+
+/** A child whose lifecycle the test drives, for the platform branches that cannot run here. */
+class FakeChild extends EventEmitter implements IStrykerChild {
+  public readonly stdout = null;
+  public readonly stderr = null;
+  public exitCode: number | null = null;
+  public signalCode: NodeJS.Signals | null = null;
+  public constructor(public readonly pid: number | undefined) {
+    super();
+  }
+}
+
+describe('spawnStryker: the Windows path through the injected seams (unrun on a real Windows)', () => {
+  it('spawns without detaching and ends the tree with taskkill /t /f after the grace period', async () => {
+    const child = new FakeChild(4242);
+    const spawned: { detached?: boolean | undefined; windowsHide?: boolean | undefined }[] = [];
+    const taskkills: string[] = [];
+    const host: ITreeHost = {
+      platform: 'win32',
+      signalGroup: () => {
+        throw new Error('a POSIX signal on Windows');
+      },
+      groupAlive: () => false,
+      taskkill: (args) => {
+        taskkills.push(args.join(' '));
+        child.emit('exit');
+        child.emit('close', 1, null);
+      },
+      now: () => 0,
+      sleep: () => Promise.resolve(),
+    };
+    const signals = new EventEmitter();
+    const running = spawnStryker('bin.js', ['run'], '/work', false, {
+      host,
+      signals,
+      graceMs: 10,
+      note: () => {},
+      spawn: (_command, _args, options) => {
+        spawned.push({ detached: options.detached, windowsHide: options.windowsHide });
+        return child;
+      },
+    });
+    signals.emit('SIGHUP');
+    const result = await running;
+    assert.deepEqual(spawned, [{ detached: false, windowsHide: true }]);
+    assert.deepEqual(taskkills, ['/pid 4242 /t /f']);
+    assert.deepEqual(result, { exitCode: 129, output: null, interrupted: 'SIGHUP' });
+  });
+
+  it('still ends an interrupted run, and says so, when stopping the tree fails', async () => {
+    const child = new FakeChild(77);
+    const notes: string[] = [];
+    const host: ITreeHost = {
+      platform: 'linux',
+      signalGroup: () => {
+        throw Object.assign(new Error('EINVAL'), { code: 'EINVAL' });
+      },
+      groupAlive: () => true,
+      taskkill: () => {},
+      now: () => 0,
+      sleep: () => Promise.resolve(),
+    };
+    const signals = new EventEmitter();
+    const running = spawnStryker('bin.js', [], '/work', false, {
+      host,
+      signals,
+      note: (line) => notes.push(line),
+      spawn: () => child,
+    });
+    signals.emit('SIGINT');
+    assert.deepEqual(await running, { exitCode: 130, output: null, interrupted: 'SIGINT' });
+    assert.ok(notes.includes("could not stop Stryker's tree: EINVAL"));
+  });
+
+  it('reads a child that could not be spawned as could not start', async () => {
+    const child = new FakeChild(undefined);
+    const running = spawnStryker('bin.js', [], '/work', false, {
+      signals: new EventEmitter(),
+      spawn: () => child,
+    });
+    child.emit('error', new Error('ENOENT'));
+    assert.equal((await running).exitCode, COULD_NOT_START);
+  });
+});
+
+describe('finishVerdict: an interrupt', () => {
+  const interrupted = {
+    status: 'blocked',
+    reason: 'interrupted by SIGINT',
+    interrupted: 'SIGINT',
+  } as const;
+
+  it('prints the blocked line and exits 2 by default', () => {
+    assert.deepEqual(finishVerdict('mutation-lib', interrupted), {
+      lines: ['mutation-lib: blocked (interrupted by SIGINT)'],
+      exitCode: 2,
+    });
+  });
+
+  it('exits 128 plus the signal number when asked to', () => {
+    const exit = (signal: 'SIGINT' | 'SIGTERM' | 'SIGHUP'): number =>
+      finishVerdict(
+        'm',
+        { ...interrupted, interrupted: signal, reason: `interrupted by ${signal}` },
+        { exitOnInterrupt: true },
+      ).exitCode;
+    assert.deepEqual([exit('SIGINT'), exit('SIGTERM'), exit('SIGHUP')], [130, 143, 129]);
+  });
+
+  it('leaves every other verdict on 0, 1 and 2, whatever the option says', () => {
+    const options = { exitOnInterrupt: true };
+    assert.equal(finishVerdict('m', { status: 'passed', reason: 'ok' }, options).exitCode, 0);
+    assert.equal(finishVerdict('m', { status: 'failed', reason: 'no' }, options).exitCode, 1);
+    assert.equal(finishVerdict('m', { status: 'blocked', reason: 'x' }, options).exitCode, 2);
   });
 });
