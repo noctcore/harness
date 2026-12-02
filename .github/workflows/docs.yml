@@ -18,6 +18,9 @@ on:
       - 'site/**'
       # The API reference and the typechecked samples come from these.
       - 'packages/*/src/**'
+      # The changelog page reads the release data and the package changelogs.
+      - 'changelog/**'
+      - 'packages/*/CHANGELOG.md'
       - 'package.json'
       - 'bun.lock'
       - '.github/workflows/docs.yml'
@@ -26,6 +29,9 @@ on:
       - 'site/**'
       # The API reference and the typechecked samples come from these.
       - 'packages/*/src/**'
+      # The changelog page reads the release data and the package changelogs.
+      - 'changelog/**'
+      - 'packages/*/CHANGELOG.md'
       - 'package.json'
       - 'bun.lock'
       - '.github/workflows/docs.yml'
