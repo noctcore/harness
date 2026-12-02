@@ -76,7 +76,9 @@ beforeAll(() => {
     !existsSync(PINNED_TOOLS) ||
     !existsSync(CI) ||
     !existsSync(WEB_BUDGET) ||
-    !existsSync(path.join(DIST, 'ci-cli.js'))
+    !existsSync(path.join(DIST, 'ci-cli.js')) ||
+    !existsSync(path.join(DIST, 'release-notes-cli.js')) ||
+    !existsSync(path.join(DIST, 'changesets-changelog.js'))
   ) {
     const build = spawnSync('bun', ['run', 'build'], { cwd: PKG_ROOT, encoding: 'utf8' });
     if (build.status !== 0) {
@@ -287,8 +289,11 @@ describe('the built dist has no network or Bun imports (supply-chain posture)', 
     'bun:',
   ];
 
-  /** The `harness ci` bundle: the one built file allowed a network call (#35). */
+  /** The `harness ci` bundle, allowed its one network call (#35). */
   const CI_ENTRY_FILES = ['ci-cli.js', 'ci-cli.cjs'];
+  /** The `harness release-notes` bundle, allowed its optional GitHub and npm calls. */
+  const RELEASE_NOTES_ENTRY_FILES = ['release-notes-cli.js', 'release-notes-cli.cjs'];
+  const NETWORK_ENTRY_FILES = [...CI_ENTRY_FILES, ...RELEASE_NOTES_ENTRY_FILES];
 
   /** Every built JavaScript file, shared chunks included: a chunk is shipped code too. */
   function builtFiles(): string[] {
@@ -297,10 +302,19 @@ describe('the built dist has no network or Bun imports (supply-chain posture)', 
       .sort();
   }
 
-  test('no forbidden module specifier and no fetch() call in any built file but the ci entry', () => {
-    const files = builtFiles().filter((f) => !CI_ENTRY_FILES.includes(f));
+  test('no forbidden module specifier and no fetch() call in any built file but the network entries', () => {
+    const files = builtFiles().filter((f) => !NETWORK_ENTRY_FILES.includes(f));
     // The library entrypoints and the runner are all scanned, not just whatever happens to exist.
-    for (const entry of ['cli', 'index', 'rules', 'pinned-tools', 'ci', 'web-budget']) {
+    for (const entry of [
+      'cli',
+      'index',
+      'rules',
+      'pinned-tools',
+      'ci',
+      'web-budget',
+      'release-notes',
+      'changesets-changelog',
+    ]) {
       expect(files).toContain(`${entry}.js`);
       expect(files).toContain(`${entry}.cjs`);
     }
@@ -314,13 +328,56 @@ describe('the built dist has no network or Bun imports (supply-chain posture)', 
     }
   });
 
-  test('only the ci entry names api.github.com, so the lookup cannot move into another bundle', () => {
-    // Counts occurrences of the host name in built text; nothing here checks or sanitizes a URL.
-    const occurrences = (text: string): number => text.split('api.github.com').length - 1;
-    const naming = builtFiles().filter(
-      (f) => occurrences(readFileSync(path.join(DIST, f), 'utf8')) > 0,
+  test('only the network entries name api.github.com, and only release-notes names the npm registry', () => {
+    // Counts occurrences of the host names in built text; nothing here checks or sanitizes a URL.
+    const naming = (host: string): string[] =>
+      builtFiles().filter((f) => readFileSync(path.join(DIST, f), 'utf8').split(host).length > 1);
+    expect(naming('api.github.com').sort()).toEqual([...NETWORK_ENTRY_FILES].sort());
+    expect(naming('registry.npmjs.org').sort()).toEqual([...RELEASE_NOTES_ENTRY_FILES].sort());
+  });
+
+  test('the runner never bundles the release-notes entry: it imports it by a computed specifier', () => {
+    for (const file of ['cli.js', 'cli.cjs']) {
+      const body = readFileSync(path.join(DIST, file), 'utf8');
+      expect(body).not.toMatch(/from\s*["']\.\/release-notes-cli/);
+      expect(body).not.toMatch(/require\(\s*["']\.\/release-notes-cli/);
+      expect(body).toContain('RELEASE_NOTES_ENTRY = "./release-notes-cli.js"');
+    }
+  });
+
+  test('the release-notes entry reaches only api.github.com and the npm registry, with timeouts and no redirects', () => {
+    for (const file of RELEASE_NOTES_ENTRY_FILES) {
+      const body = readFileSync(path.join(DIST, file), 'utf8');
+      for (const needle of FORBIDDEN) {
+        expect({ file, has: body.includes(needle) }).toEqual({ file, has: false });
+      }
+      // Requests go through the injectable fetch, never a bare call.
+      expect(body.match(/\bfetch\s*\(/g)).toBeNull();
+      const urls = body.match(/[a-z][a-z0-9+.-]*:\/\/[^\s"'`)$]*/gi) ?? [];
+      const hosts = new Set(urls.map((url) => new URL(url).host));
+      expect(hosts.has('api.github.com')).toBe(true);
+      expect(hosts.has('registry.npmjs.org')).toBe(true);
+      // github.com appears only as the text of links the notes print, never as a request.
+      for (const host of hosts)
+        expect(['api.github.com', 'registry.npmjs.org', 'github.com']).toContain(host);
+      // Every request (the GitHub GET helper, the GraphQL call, the npm call) has a timeout and refuses redirects.
+      expect(body.match(/AbortSignal\.timeout\(/g)?.length).toBe(3);
+      expect(body.match(/redirect:\s*"error"/g)?.length).toBe(3);
+    }
+    const esm = readFileSync(path.join(DIST, 'release-notes-cli.js'), 'utf8');
+    const specifiers = [...esm.matchAll(/^import\s[^;]*?from\s*"([^"]+)"/gm)].map(
+      (m) => m[1] ?? '',
     );
-    expect(naming.sort()).toEqual([...CI_ENTRY_FILES].sort());
+    for (const specifier of specifiers) {
+      const local = /^\.\/chunk-[A-Z0-9]+\.js$/.test(specifier);
+      expect({
+        specifier,
+        ok: local || builtinModules.includes(specifier.replace(/^node:/, '')),
+      }).toEqual({
+        specifier,
+        ok: true,
+      });
+    }
   });
 
   test('the runner never bundles the ci entry: it imports it by a computed specifier, on demand', () => {
@@ -629,5 +686,88 @@ describe('async rules and the catalog run under plain node (#277, #278)', () => 
     expect(res.stderr).toContain('is out of date');
     expect(res.stderr).toMatch(/^-\d+: \| `async-no-todo` \| config {3}\| \*\*yes\*\* /m);
     expect(res.stderr).toMatch(/^\+\d+: \| `async-no-todo` \| config {3}\| no /m);
+  });
+});
+
+/**
+ * `harness release-notes` under plain node with no network: the format check
+ * and the render read only the repository.
+ */
+describe('the release-notes command runs under plain node, offline', () => {
+  function releaseRepo(): string {
+    const dir = mkdtempSync(path.join(tmpdir(), 'nc-harness-rn-'));
+    fixtures.push(dir);
+    const put = (file: string, text: string): void => {
+      mkdirSync(path.dirname(path.join(dir, file)), { recursive: true });
+      writeFileSync(path.join(dir, file), text, 'utf8');
+    };
+    put('package.json', JSON.stringify({ name: 'r', private: true, workspaces: ['packages/*'] }));
+    put('packages/a/package.json', JSON.stringify({ name: '@acme/a', version: '0.2.0' }));
+    put(
+      '.noctcore/release-notes.json',
+      JSON.stringify({
+        repo: 'acme/a',
+        site: 'https://acme.dev/a',
+        shape: 'independent',
+        packages: ['@acme/a'],
+      }),
+    );
+    put(
+      'changelog/releases.json',
+      JSON.stringify({
+        runs: [
+          {
+            id: '2026-12-03',
+            date: '2026-12-03',
+            packages: [{ name: '@acme/a', version: '0.2.0' }],
+            entries: [
+              {
+                kind: 'new',
+                packages: ['@acme/a'],
+                bump: 'minor',
+                summary: 'Add b.',
+                behaviourChange: null,
+                actionNeeded: null,
+                docs: null,
+                body: '',
+                pr: 4,
+                issues: [],
+                commit: null,
+              },
+            ],
+          },
+        ],
+        summarised: null,
+      }),
+    );
+    put('.changeset/ok.md', "---\n'@acme/a': patch\n---\n\nFix c.\n");
+    return dir;
+  }
+
+  test('render prints the run release and check passes a good changeset', () => {
+    const dir = releaseRepo();
+    const render = runNode(['release-notes', 'render', '--dir', dir]);
+    expect(render.status).toBe(0);
+    expect(render.stdout).toContain('This run published `@acme/a` 0.2.0.');
+    expect(render.stdout).toContain('- `@acme/a`: Add b. ([#4](https://github.com/acme/a/pull/4))');
+    const check = runNode(['release-notes', 'check', '--dir', dir]);
+    expect({ status: check.status, out: check.stdout.trim() }).toEqual({
+      status: 0,
+      out: 'changesets ok: 1 pending',
+    });
+  });
+
+  test('check fails a changeset for a package the repository does not release', () => {
+    const dir = releaseRepo();
+    writeFileSync(
+      path.join(dir, '.changeset', 'bad.md'),
+      "---\n'@acme/b': patch\n---\n\nFix d.\n",
+      'utf8',
+    );
+    const check = runNode(['release-notes', 'check', '--dir', dir]);
+    expect(check.status).toBe(1);
+    expect(check.stderr).toContain(
+      'names "@acme/b", which is not a package this repository releases',
+    );
   });
 });

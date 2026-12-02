@@ -505,3 +505,50 @@ describe('runCli ci: the network-capable entry loads only for `ci`', () => {
     expect(help.out.join('\n')).toContain('harness ci affected-base --workflow <file>');
   });
 });
+
+describe('runCli release-notes: its network-capable entry loads only for `release-notes`', () => {
+  test('hands every argument but the release-notes token to the entry', async () => {
+    const h = harness();
+    const seen: (readonly string[])[] = [];
+    h.io.loadReleaseNotesEntry = () =>
+      Promise.resolve({
+        runReleaseNotesCli: (argv, overrides) => {
+          seen.push(argv);
+          overrides.stdout('from the release-notes entry');
+          return Promise.resolve(0);
+        },
+      });
+    expect(await runCli(['release-notes', 'render', '--help'], h.io)).toBe(0);
+    expect(seen).toEqual([['render', '--help']]);
+    expect(h.out).toEqual(['from the release-notes entry']);
+  });
+
+  test('check, lint-meta, catalog, ci and --help never load the release-notes entry', async () => {
+    const h = harness();
+    let loads = 0;
+    h.io.loadReleaseNotesEntry = () => {
+      loads += 1;
+      return Promise.reject(new Error('must not load'));
+    };
+    h.io.loadCiEntry = () => Promise.resolve({ runCiCli: () => Promise.resolve(0) });
+    await runCli(['check'], h.io);
+    await runCli(['lint-meta'], h.io);
+    await runCli(['catalog'], h.io);
+    await runCli(['ci'], h.io);
+    await runCli(['--help'], h.io);
+    expect(loads).toBe(0);
+  });
+
+  test('the real loader imports the entry, and a missing command exits 2', async () => {
+    const h = harness();
+    expect(await runCli(['release-notes'], h.io)).toBe(2);
+    expect(h.err.join('\n')).toContain('release-notes: unknown command ""');
+    expect(h.out.join('\n')).not.toContain('portable Structure-Lock runner');
+  });
+
+  test('--help lists the command', () => {
+    const h = harness();
+    runCli(['--help'], h.io);
+    expect(h.out.join('\n')).toContain('harness release-notes <command>');
+  });
+});

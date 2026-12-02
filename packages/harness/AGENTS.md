@@ -16,15 +16,20 @@ port of the in-process Rust runner in `apps/desktop/src-tauri/src/workflow/gaunt
 - **Zero runtime dependencies.** No `dependencies` in `package.json`. The strongest supply-chain
   posture: nothing to audit, nothing to pin. `src/cli.node.test.ts` asserts that no built file
   (shared chunks included) imports `http`/`https`/`net`/`dns`/`tls`/`bun` or makes a `fetch()` call,
-  except the `ci` entry below. Keep it green.
+  except the two network entries below. Keep it green.
 - **No network at run time.** The runner (`check`, `lint-meta`, `catalog`) and every library subpath
   read only what is committed in the target repo. No telemetry, no rule-fetching, no self-update.
   The ONE exception is `harness ci affected-base` (#35): `src/ci-cli.ts` is its own tsup entry
   (`dist/ci-cli.js`), which `cli.ts` loads by a computed `import()` only for the `ci` command, so no
   other bundle contains it. Its single request goes to `https://api.github.com` with a timeout and
   `redirect: 'error'`, the token in the `authorization` header only (never in a URL or a printed
-  line, which are redacted). `cli.node.test.ts` pins all of that on the built file. Do not add a
-  network call anywhere else, and do not import `ci/github-runs.ts` from any other module.
+  line, which are redacted). `cli.node.test.ts` pins all of that on the built file. The second is
+  `harness release-notes`: `src/release-notes-cli.ts` (`dist/release-notes-cli.js`), loaded the same
+  way only for `release-notes`. Its requests (`release-notes/github.ts`: the GitHub REST and GraphQL
+  API, and npm's registry for the release step's recovery check) all carry `AbortSignal.timeout`
+  and `redirect: 'error'`; `render`, `check` and `changelog` make none. Do not add a network call
+  anywhere else, and do not import `ci/github-runs.ts` or `release-notes/github.ts` from any other
+  module.
 - **Own build.** This package ships its own `tsup` `dist` (unlike `@nightcore/engine`, which the
   root `tsc -b` builds). A `files: ["dist"]` allowlist + the `build` script are load-bearing.
 - **Published to npm as `@noctcore/harness` (public), from `noctcore/harness`.** Releases go
@@ -106,6 +111,17 @@ port of the in-process Rust runner in `apps/desktop/src-tauri/src/workflow/gaunt
   ignores through `pinned-tools/trivy.ts`). Pure over injected deps; `git.ts` holds the real ones.
   No network call in the subpath: the caller does the GitHub lookup and passes the result in.
   Workflows, job names, exempt shas and ledger paths are the consumer's, never literals here.
+- `src/release-notes.ts` + `src/release-notes/`: `@noctcore/harness/release-notes`, release notes
+  from changesets. `front-matter.ts` parses a changeset file the way `@changesets/parse` does (a
+  differential test holds it to that); `entries.ts` is the entry format and its check;
+  `data.ts` the two data shapes (`fixed` versions, `independent` runs); `render.ts` the release
+  body, root changelog and package changelog lines; `release.ts` the release step's target and
+  recovery decisions; `site.ts` the docs page's model and build check; `markdown.ts` the inline
+  renderer; `repo.ts` the file and git side. No network: `origins.ts` takes a `GitHubApi`.
+- `src/release-notes-cli.ts` + `src/release-notes/github.ts`: `harness release-notes`, the command
+  over that subpath (`runReleaseNotesCli(argv, overrides)`, pure over an injected io).
+  `src/changesets-changelog.ts` is the hook changesets loads (`@noctcore/harness/changesets-changelog`),
+  reading the same configuration.
 - `src/ci-cli.ts` + `src/ci/github-runs.ts`: `harness ci affected-base`, the ci helpers as a command
   a pipeline runs before any install (`npx --yes --ignore-scripts @noctcore/harness@<exact> ci
   affected-base --workflow ci.yml`). Reads the event from the env (falling back to the

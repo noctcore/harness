@@ -73,6 +73,19 @@ export interface CliIO {
    * {@link importCiEntry} when this is absent.
    */
   loadCiEntry?: () => Promise<CiEntry>;
+  /**
+   * Load the `release-notes` command's own bundle, which holds its optional
+   * GitHub and npm calls; falls back to {@link importReleaseNotesEntry}.
+   */
+  loadReleaseNotesEntry?: () => Promise<ReleaseNotesEntry>;
+}
+
+/** What `cli.ts` needs from the `release-notes` bundle (`release-notes-cli.ts` exports it). */
+export interface ReleaseNotesEntry {
+  runReleaseNotesCli: (
+    argv: readonly string[],
+    overrides: Pick<CliIO, 'cwd' | 'stdout' | 'stderr'>,
+  ) => Promise<number>;
 }
 
 /** What `cli.ts` needs from the `ci` bundle (`ci-cli.ts` exports it). */
@@ -94,6 +107,18 @@ async function importCiEntry(): Promise<CiEntry> {
   return (await import(CI_ENTRY)) as CiEntry;
 }
 
+/**
+ * The `release-notes` entry, imported by a computed specifier for the same
+ * reason as the `ci` one: its network code stays in its own file
+ * (`dist/release-notes-cli.js`).
+ */
+const RELEASE_NOTES_ENTRY = './release-notes-cli.js';
+
+/** The real loader for the `release-notes` command's bundle. */
+async function importReleaseNotesEntry(): Promise<ReleaseNotesEntry> {
+  return (await import(RELEASE_NOTES_ENTRY)) as ReleaseNotesEntry;
+}
+
 /** The real writer: create the parent directory, then write UTF-8. */
 function writeFileNode(absolutePath: string, content: string): void {
   mkdirSync(path.dirname(absolutePath), { recursive: true });
@@ -109,6 +134,9 @@ Usage:
   harness precompress <dir> [options]
                                  Write the .br copies a server's brotli_static sends, or --check them
   harness ci affected-base ...   Decide the base a CI run diffs against (see \`harness ci --help\`)
+  harness release-notes <command> ...
+                                 Release notes from changesets: version, render, release, check,
+                                 backfill, changelog (see \`harness release-notes --help\`)
 
 Options:
   --dir <path>        Target directory to operate in (default: current directory)
@@ -608,6 +636,16 @@ async function runCi(argv: string[], commandIndex: number, io: CliIO): Promise<n
 }
 
 /**
+ * Run `harness release-notes ...` from its own bundle, with every argument but
+ * the `release-notes` token.
+ */
+async function runReleaseNotes(argv: string[], commandIndex: number, io: CliIO): Promise<number> {
+  const entry = await (io.loadReleaseNotesEntry ?? importReleaseNotesEntry)();
+  const rest = argv.filter((_, i) => i !== commandIndex);
+  return entry.runReleaseNotesCli(rest, { cwd: io.cwd, stdout: io.stdout, stderr: io.stderr });
+}
+
+/**
  * Parse argv and dispatch. Returns the process exit code (never exits). The
  * `check` path stays synchronous (`number`); the `lint-meta` and `catalog` paths
  * are async (bounded dynamic import), so the return type is `number | Promise<number>` and
@@ -618,6 +656,7 @@ export function runCli(argv: string[], io: CliIO = nodeIO()): number | Promise<n
 
   // `ci` has its own flags and help, so it takes argv before the shared parse acts on it.
   if (parsed.command === 'ci') return runCi(argv, parsed.commandIndex, io);
+  if (parsed.command === 'release-notes') return runReleaseNotes(argv, parsed.commandIndex, io);
   if (parsed.help) {
     io.stdout(HELP);
     return 0;

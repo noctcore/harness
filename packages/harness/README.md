@@ -184,12 +184,37 @@ appends `affectedEnvLines` to `GITHUB_ENV` and `base`, `flag`, `commit-from`, `c
 `--base-var`, `--flag-var`, `--flag-value` and `--base-output` / `--flag-output` / `--from-output` /
 `--to-output` change the roots and names. Every failure (no token, an HTTP error, a timeout, a sha
 the clone cannot reach) is a full run with the reason printed, and the exit code is 0; only a usage
-error exits 2. This is the only command that makes a network call. It lives in its own bundle that
-nothing else loads, the token goes only in the request header, and redirects are refused.
+error exits 2. It makes a network call, as `harness release-notes` may. It lives in its own bundle
+that nothing else loads, the token goes only in the request header, and redirects are refused.
 
 The workflow files, job names, the GitHub lookup, the exempt commit list, the ledger files and the
 scheduled due-date job stay in your repo: a due date turns red on a calendar day, so only a
 scheduled workflow that your repo wires catches it.
+
+## Release notes (`harness release-notes`, `@noctcore/harness/release-notes`)
+
+Release notes for a changesets repository, in one of two shapes: `fixed` (every package shares a
+version; one GitHub release per version, tagged `v1.2.0`) or `independent` (one release per publish
+run, named and tagged by its date, `2026-12-02` and `2026-12-02.2`, listing every package and
+version it published). Each changeset is written in a short entry format (a one-line summary, then
+`Behaviour change:`, `Action needed:` and `Docs:` paragraphs), and the notes are recorded in a
+committed data file the root `CHANGELOG.md`, the GitHub release and a docs changelog page are all
+rendered from.
+
+```sh
+harness release-notes version     # the version step: changeset version, then record the notes
+harness release-notes check       # hold every pending changeset to the entry format
+harness release-notes release     # the release step: one GitHub release, through gh
+harness release-notes render      # print the newest notes
+```
+
+Configure it in `.noctcore/release-notes.json` (`repo`, `site`, `shape`, `packages`) and set
+`"changelog": "@noctcore/harness/changesets-changelog"` in `.changeset/config.json`. The subpath
+exports the entry format, both data shapes, the renderers, the release step's decisions, and the
+docs page's model, inline Markdown renderer and build check; it makes no network call. The command
+asks GitHub for PRs, issues and release dates when a token is there, with a timeout, from its own
+bundle; `render`, `check` and `changelog` work offline. See the
+[release notes guide](https://noctcore.github.io/harness/guides/release-notes/).
 
 ## Web bundle budgets (`@noctcore/harness/web-budget`)
 
@@ -292,7 +317,8 @@ that installs the package itself may import the `@noctcore/harness/rules` factor
 ## What it is NOT
 
 - **Not a SaaS or telemetry.** The runner makes zero network calls at run time (the opt-in
-  `harness ci affected-base` lookup above is the only request in the package). Everything it reads
+  `harness ci affected-base` and `harness release-notes` lookups above are the only requests in the
+  package). Everything it reads
   is committed in your repo. It has zero runtime dependencies.
 - **Not an integrity attestation.** It enforces **whatever checks are present** in your
   `.noctcore/harness.json` and your committed rule files. It does **not** verify that those files

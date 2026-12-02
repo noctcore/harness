@@ -77,19 +77,40 @@
         "types": "./dist/web-budget.d.cts",
         "default": "./dist/web-budget.cjs"
       }
+    },
+    "./release-notes": {
+      "import": {
+        "types": "./dist/release-notes.d.ts",
+        "default": "./dist/release-notes.js"
+      },
+      "require": {
+        "types": "./dist/release-notes.d.cts",
+        "default": "./dist/release-notes.cjs"
+      }
+    },
+    "./changesets-changelog": {
+      "import": {
+        "types": "./dist/changesets-changelog.d.ts",
+        "default": "./dist/changesets-changelog.js"
+      },
+      "require": {
+        "types": "./dist/changesets-changelog.d.cts",
+        "default": "./dist/changesets-changelog.cjs"
+      }
     }
   },
   "files": [
     "dist"
   ],
   "scripts": {
-    "build": "tsup src/cli.ts src/index.ts src/rules.ts src/pinned-tools.ts src/ci.ts src/web-budget.ts src/ci-cli.ts --format esm,cjs --dts --clean",
+    "build": "tsup src/cli.ts src/index.ts src/rules.ts src/pinned-tools.ts src/ci.ts src/web-budget.ts src/ci-cli.ts src/release-notes.ts src/release-notes-cli.ts src/changesets-changelog.ts --format esm,cjs --dts --clean",
     "prepack": "npm run build",
     "check-types": "tsc --noEmit",
     "test": "bun test",
     "test:coverage": "bun test --coverage"
   },
   "devDependencies": {
+    "@changesets/parse": "1.0.0",
     "@types/bun": "^1.1.0",
     "@types/node": "^22.0.0",
     "tsup": "^9.0.0",
