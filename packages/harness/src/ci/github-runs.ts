@@ -44,6 +44,8 @@ export interface IRunsLookup {
 }
 
 const REPO = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/u;
+/** A path segment the URL parser would resolve instead of sending: `.` and `..`. */
+const DOT_SEGMENT = /^\.{1,2}$/u;
 const WORKFLOW = /^(?:[A-Za-z0-9_.-]+\.ya?ml|[0-9]+)$/u;
 
 /** Why a lookup cannot be made from these inputs, or null when it can. Names fields, never values of the token. */
@@ -56,8 +58,10 @@ export function lookupProblem(lookup: IRunsLookup): string | null {
   if (missing.length > 0) {
     return `${missing.join(', ')} ${missing.length === 1 ? 'is' : 'are'} not set`;
   }
-  if (!REPO.test(lookup.repo))
+  // `../users` or `acme/..` would resolve to another API path and send the token there.
+  if (!REPO.test(lookup.repo) || lookup.repo.split('/').some((part) => DOT_SEGMENT.test(part))) {
     return `the repository ${JSON.stringify(lookup.repo)} is not owner/name`;
+  }
   if (!WORKFLOW.test(lookup.workflow)) {
     return `the workflow ${JSON.stringify(lookup.workflow)} is not a workflow file name or id`;
   }

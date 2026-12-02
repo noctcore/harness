@@ -43,6 +43,12 @@ describe('lookupProblem', () => {
 
   test('refuses a repository that is not owner/name and a workflow that is not a file name or id', () => {
     expect(lookupProblem(lookup({ repo: 'acme/app/../x' }))).toContain('is not owner/name');
+    for (const repo of ['../..', 'acme/..', '../users', './x', 'acme/.']) {
+      expect(lookupProblem(lookup({ repo }))).toContain('is not owner/name');
+    }
+    // A dot inside a name is fine: only a whole `.` or `..` segment resolves.
+    expect(lookupProblem(lookup({ repo: 'acme/app.js' }))).toBeNull();
+    expect(lookupProblem(lookup({ repo: '.github/..x' }))).toBeNull();
     expect(lookupProblem(lookup({ workflow: '../ci.yml' }))).toContain(
       'is not a workflow file name or id',
     );
@@ -92,6 +98,12 @@ describe('lastGreenPushSha', () => {
     await expect(
       lastGreenPushSha(lookup({ token: '' }), answering(200, {}, calls)),
     ).rejects.toThrow('the token is not set');
+    expect(calls).toHaveLength(0);
+    for (const repo of ['../..', 'acme/..', '../users', './x']) {
+      await expect(lastGreenPushSha(lookup({ repo }), answering(200, {}, calls))).rejects.toThrow(
+        'is not owner/name',
+      );
+    }
     expect(calls).toHaveLength(0);
   });
 
