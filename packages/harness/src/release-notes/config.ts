@@ -39,6 +39,13 @@ const KEYS = new Set([
 const REPO = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/u;
 const PACKAGE = /^(?:@[a-z0-9][\w.-]*\/)?[a-z0-9][\w.-]*$/u;
 
+/** The site URL without its trailing slashes (a loop, so no input makes it slow). */
+function withoutTrailingSlashes(value: string): string {
+  let end = value.length;
+  while (end > 0 && value[end - 1] === '/') end -= 1;
+  return value.slice(0, end);
+}
+
 function relativeFile(value: unknown, key: string, fallback: string): string {
   if (value === undefined) return fallback;
   if (typeof value !== 'string' || value.trim() === '') {
@@ -89,7 +96,7 @@ export function parseReleaseNotesConfig(raw: unknown): ReleaseNotesConfig {
   }
   return {
     repo,
-    site: site.replace(/\/+$/u, ''),
+    site: withoutTrailingSlashes(site),
     shape,
     packages: [...packages],
     label: label ?? '',

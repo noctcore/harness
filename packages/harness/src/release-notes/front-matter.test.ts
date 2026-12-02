@@ -99,3 +99,17 @@ describe('front matter, as changesets reads it', () => {
     expect(() => parseChangesetFile("---\n'a': patch\n'a': minor\n---\n")).toThrow(/named twice/u);
   });
 });
+
+describe('front matter on hostile input', () => {
+  test('stays fast on the inputs a backtracking pattern is slow on', () => {
+    const started = Date.now();
+    for (const text of [
+      `---${' '.repeat(20_000)}`,
+      `---${'---a'.repeat(5_000)}`,
+      `---\n${'\n'.repeat(20_000)}x`,
+    ]) {
+      expect(() => parseChangesetFile(text)).toThrow(/frontmatter/u);
+    }
+    expect(Date.now() - started).toBeLessThan(1_000);
+  });
+});

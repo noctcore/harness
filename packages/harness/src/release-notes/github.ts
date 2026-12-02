@@ -127,7 +127,7 @@ export async function onNpm(
     return null;
   try {
     // The registry takes a scoped name with its slash escaped: `@scope%2Fname`.
-    const response = await fetchFn(`${NPM_REGISTRY}/${name.replace('/', '%2F')}/${version}`, {
+    const response = await fetchFn(`${NPM_REGISTRY}/${name.replaceAll('/', '%2F')}/${version}`, {
       method: 'GET',
       headers: { accept: 'application/json' },
       redirect: 'error',

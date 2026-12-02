@@ -89,18 +89,64 @@ function closingBracket(source: string, open: number): number {
   return -1;
 }
 
+/** A blank character; past the end of the text is not one. */
+const isBlank = (char: string | undefined): boolean => char !== undefined && /\s/u.test(char);
+const isDestinationChar = (char: string | undefined): boolean =>
+  char !== undefined && !isBlank(char) && !'()<>'.includes(char);
+
+/**
+ * The `(destination "title")` part of a link at the start of `source`: the
+ * destination as written and the length it takes, or null. A scan, so no input
+ * makes it slow. The destination is `<...>` (no `<`, `>` or newline inside) or
+ * a run without spaces, `<` or `>` whose parentheses nest one deep; the title,
+ * after a space, is `"..."`, `'...'` or `(...)`.
+ */
+function linkTarget(source: string): { destination: string; length: number } | null {
+  if (source[0] !== '(') return null;
+  let at = 1;
+  while (isBlank(source[at])) at += 1;
+  const start = at;
+  if (source[at] === '<') {
+    at += 1;
+    while (at < source.length && !'<>\n'.includes(source[at] ?? '')) at += 1;
+    if (source[at] !== '>') return null;
+    at += 1;
+  } else {
+    while (isDestinationChar(source[at])) at += 1;
+    while (source[at] === '(') {
+      let inner = at + 1;
+      while (isDestinationChar(source[inner])) inner += 1;
+      if (source[inner] !== ')') return null;
+      at = inner + 1;
+      while (isDestinationChar(source[at])) at += 1;
+    }
+  }
+  const destination = source.slice(start, at);
+  const spaced = at;
+  while (isBlank(source[at])) at += 1;
+  if (source[at] !== ')' && at > spaced) {
+    const opener = source[at] ?? '';
+    const closer = opener === '(' ? ')' : opener;
+    if (opener === '"' || opener === "'" || opener === '(') {
+      const end = source.indexOf(closer, at + 1);
+      if (end < 0) return null;
+      at = end + 1;
+      while (isBlank(source[at])) at += 1;
+    }
+  }
+  if (source[at] !== ')') return null;
+  return { destination, length: at + 1 };
+}
+
 /** A link `[text](destination "title")` at `index`, or null. */
 function link(source: string, index: number): { html: string; end: number } | null {
   const close = closingBracket(source, index);
   if (close < 0 || source[close + 1] !== '(') return null;
-  const target =
-    /^\(\s*(<[^<>\n]*>|[^\s()<>]*(?:\([^\s()<>]*\)[^\s()<>]*)*)(?:\s+("[^"]*"|'[^']*'|\([^)]*\)))?\s*\)/u.exec(
-      source.slice(close + 1),
-    );
+  const target = linkTarget(source.slice(close + 1));
   if (target === null) return null;
-  const href = (target[1] ?? '').replace(/^<(.*)>$/u, '$1');
+  const href = target.destination.replace(/^<(.*)>$/u, '$1');
   const text = renderInline(source.slice(index + 1, close));
-  const end = close + 1 + target[0].length;
+  const end = close + 1 + target.length;
   if (!SAFE_HREF.test(href)) return { html: text, end };
   return { html: `<a href="${escapeHtml(href)}">${text}</a>`, end };
 }

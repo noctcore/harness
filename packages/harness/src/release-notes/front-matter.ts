@@ -14,8 +14,46 @@
  */
 import type { Changeset, ChangesetRelease } from './types.js';
 
-/** `@changesets/parse`'s front matter pattern, unchanged. */
-const FRONT_MATTER = /\s*---([^]*?)\r?\n\s*---(\s*(?:\n|$)[^]*)/u;
+const isSpace = (char: string | undefined): boolean => char !== undefined && /\s/u.test(char);
+
+/**
+ * The front matter and the text after it, found the way `@changesets/parse`'s
+ * pattern `/\s*---([^]*?)\r?\n\s*---(\s*(?:\n|$)[^]*)/` finds them, by a linear
+ * scan instead of that pattern (which backtracks badly on some inputs). Only
+ * the first `---` can open: a later one would need a closing line even further
+ * on, which would close the first as well. It is closed by the first newline
+ * followed by blank space and `---`, where that `---` is followed by blank
+ * space that holds a newline or runs to the end. Null when there is none.
+ */
+function splitFrontMatter(contents: string): { front: string; rest: string } | null {
+  const length = contents.length;
+  const open = contents.indexOf('---');
+  if (open < 0) return null;
+  let newline = contents.indexOf('\n', open + 3);
+  while (newline >= 0) {
+    let close = newline + 1;
+    while (isSpace(contents[close])) close += 1;
+    if (contents.startsWith('---', close)) {
+      let after = close + 3;
+      let ends = false;
+      while (after < length && isSpace(contents[after])) {
+        if (contents[after] === '\n') {
+          ends = true;
+          break;
+        }
+        after += 1;
+      }
+      if (ends || after >= length) {
+        const end =
+          newline - 1 >= open + 3 && contents[newline - 1] === '\r' ? newline - 1 : newline;
+        return { front: contents.slice(open + 3, end), rest: contents.slice(close + 3) };
+      }
+    }
+    // Every newline in the blank run just skipped leads to the same place.
+    newline = contents.indexOf('\n', Math.max(close, newline + 1));
+  }
+  return null;
+}
 const BUMPS = new Set(['major', 'minor', 'patch', 'none']);
 
 /** A scalar and where the text after it starts. */
@@ -272,9 +310,9 @@ function readPairs(frontMatter: string): [string, string | null][] {
  */
 export function parseChangesetFile(contents: string): Changeset {
   if (contents.trim() === '') fail('file is empty');
-  const match = FRONT_MATTER.exec(contents);
+  const match = splitFrontMatter(contents);
   if (match === null) fail('missing or invalid frontmatter; a changeset starts with "---"');
-  const [, frontMatter = '', rest = ''] = match;
+  const { front: frontMatter, rest } = match;
   const seen = new Set<string>();
   const releases: ChangesetRelease[] = readPairs(frontMatter).map(([name, type]) => {
     if (seen.has(name)) fail(`invalid YAML in frontmatter: the package "${name}" is named twice`);

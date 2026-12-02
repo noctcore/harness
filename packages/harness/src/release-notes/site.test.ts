@@ -219,3 +219,22 @@ describe('renderInline', () => {
     expect(escapeHtml('<a href="x">&')).toBe('&lt;a href=&quot;x&quot;&gt;&amp;');
   });
 });
+
+describe('renderInline on hostile input', () => {
+  test('stays fast on an unclosed link destination full of spaces', () => {
+    const started = Date.now();
+    expect(renderInline(`[a](${' '.repeat(20_000)}`)).toContain('[a](');
+    expect(renderInline(`[a](b${' '.repeat(20_000)}"`)).toContain('[a](b');
+    expect(Date.now() - started).toBeLessThan(1_000);
+  });
+
+  test('reads a destination with one level of parentheses, a pointy one and a title', () => {
+    expect(renderInline('[a](https://x.dev/a_(b)_c)')).toBe(
+      '<a href="https://x.dev/a_(b)_c">a</a>',
+    );
+    expect(renderInline('[a](<https://x.dev/a b>)')).toBe('<a href="https://x.dev/a b">a</a>');
+    expect(renderInline('[a](https://x.dev/ "t")')).toBe('<a href="https://x.dev/">a</a>');
+    expect(renderInline("[a](https://x.dev/ 't')")).toBe('<a href="https://x.dev/">a</a>');
+    expect(renderInline('[a](https://x.dev/ (t))')).toBe('<a href="https://x.dev/">a</a>');
+  });
+});

@@ -226,8 +226,13 @@ export function pointPackagesToNotes(
   for (const { dir, version } of targets) {
     if (dir === undefined) continue;
     const file = path.join(root, dir, 'CHANGELOG.md');
-    if (!existsSync(file)) continue;
-    const text = readFileSync(file, 'utf8').replace(/\r\n/gu, '\n');
+    let text: string;
+    try {
+      text = readFileSync(file, 'utf8').replace(/\r\n/gu, '\n');
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') continue;
+      throw error;
+    }
     const heading = `## ${version}\n\n`;
     const pointer =
       'runId' in release ? runPointer(release.runId, config) : versionPointer(version, config);
