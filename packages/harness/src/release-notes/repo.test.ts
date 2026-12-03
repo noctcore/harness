@@ -320,3 +320,35 @@ describe('git and tokens', () => {
     expect(githubToken({}, { allowGhCli: true, ghToken: () => null })).toBeNull();
   });
 });
+
+describe('addingCommit on a merged side branch', () => {
+  test('finds the commit that added a changeset a plain git log hides by history simplification', () => {
+    const root = scratch();
+    const run = (...args: string[]): string => {
+      const result = spawnSync('git', args, { cwd: root, encoding: 'utf8' });
+      if (result.status !== 0) throw new Error(`git ${args.join(' ')}: ${result.stderr}`);
+      return result.stdout.trim();
+    };
+    run('init', '-q', '-b', 'main');
+    run('config', 'user.name', 'Test');
+    run('config', 'user.email', 'test@example.invalid');
+    run('config', 'commit.gpgsign', 'false');
+    write(root, 'a.txt', 'a\n');
+    run('add', '-A');
+    run('commit', '-q', '-m', 'start');
+    run('checkout', '-q', '-b', 'side');
+    write(root, '.changeset/side.md', "---\n'a': patch\n---\n\nSide.\n");
+    run('add', '-A');
+    run('commit', '-q', '-m', 'add changeset');
+    const added = run('rev-parse', 'HEAD');
+    run('rm', '-q', '.changeset/side.md');
+    run('commit', '-q', '-m', 'Version Packages');
+    run('checkout', '-q', 'main');
+    write(root, 'b.txt', 'b\n');
+    run('add', '-A');
+    run('commit', '-q', '-m', 'unrelated');
+    run('merge', '-q', '--no-ff', '-m', 'merge side', 'side');
+    expect(run('log', '--diff-filter=A', '--format=%H', '--', '.changeset/side.md')).toBe('');
+    expect(addingCommit(root, 'side')).toBe(added);
+  });
+});

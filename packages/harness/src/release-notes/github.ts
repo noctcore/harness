@@ -139,9 +139,14 @@ export function githubApi(options: {
           errors?: Array<{ message?: string }>;
           data?: { repository?: Record<string, CommitPulls | null> | null };
         };
+        // Any error, even beside partial data, means some commit may be missing: fail so the
+        // caller asks one commit at a time instead of recording "no PR".
+        if (result.errors !== undefined && result.errors.length > 0) {
+          throw new Error(result.errors[0]?.message ?? 'GraphQL answered with errors');
+        }
         const repository = result.data?.repository;
         if (repository === undefined || repository === null) {
-          throw new Error(result.errors?.[0]?.message ?? 'GraphQL answered without a repository');
+          throw new Error('GraphQL answered without a repository');
         }
         chunk.forEach((sha, i) => {
           const pulls = repository[`c${i}`]?.associatedPullRequests?.nodes ?? [];

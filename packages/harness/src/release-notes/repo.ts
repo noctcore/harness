@@ -264,6 +264,7 @@ export function git(root: string, args: readonly string[]): string | null {
 export function addingCommit(root: string, id: string, ref = 'HEAD'): string | null {
   const sha = git(root, [
     'log',
+    '--full-history',
     '--diff-filter=A',
     '--format=%H',
     '-1',

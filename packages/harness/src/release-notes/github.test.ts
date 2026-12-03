@@ -214,6 +214,28 @@ describe('originsForCommits (one GraphQL call for many commits)', () => {
     expect(found?.get('x"){evil}')).toEqual({ pr: null, issues: [] });
   });
 
+  test('fails on a partial response that carries errors, so no link is silently dropped', async () => {
+    // Recorded shape of a partial answer: the repository is there, one commit came back null, and errors say why.
+    const { fetch } = fake(() => ({
+      status: 200,
+      body: {
+        data: {
+          repository: {
+            c0: { associatedPullRequests: { nodes: [] } },
+            c1: null,
+          },
+        },
+        errors: [
+          { type: 'RATE_LIMITED', path: ['repository', 'c1'], message: 'secondary rate limit' },
+        ],
+      },
+    }));
+    const api = githubApi({ token: 't', repo: 'a/b', fetch });
+    await expect(api.originsForCommits?.([SHAS[0] ?? '', SHAS[1] ?? ''])).rejects.toThrow(
+      'secondary rate limit',
+    );
+  });
+
   test('fails on a GraphQL error so the caller can ask one commit at a time', async () => {
     const { fetch } = fake(() => ({
       status: 200,
