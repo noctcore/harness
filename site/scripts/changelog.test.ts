@@ -79,8 +79,10 @@ describe('the page holds every published version', () => {
     const html = rebuilt.ids.map((id) => ` id="${id}"`).join('');
 
     expect(newest).toBeDefined();
-    expect(changelogProblems(html)).toContain('missing #harness-v0.9.0');
-    expect(changelogProblems(html)).toContain('missing #harness-mutation-v0.2.0');
+    const problems = changelogProblems(html);
+    for (const { name, version } of newest?.packages ?? []) {
+      expect(problems).toContain(`missing #${name.replace('@noctcore/', '')}-v${version}`);
+    }
   });
 
   it('fails when an id appears twice', () => {
