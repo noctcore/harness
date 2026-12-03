@@ -1,5 +1,13 @@
 # @noctcore/harness
 
+## 0.10.0
+
+Release notes for the publish run with this version, with every package it published and the full text of each entry: [2026-12-03](https://github.com/noctcore/harness/releases/tag/2026-12-03).
+
+### Minor Changes
+
+- Add `harness release-notes` and `@noctcore/harness/release-notes`: GitHub releases, a root CHANGELOG.md and a docs changelog page rendered from your changesets. ([#48](https://github.com/noctcore/harness/pull/48), [docs](https://noctcore.github.io/harness/guides/release-notes/))
+
 ## 0.9.0
 
 ### Minor Changes
