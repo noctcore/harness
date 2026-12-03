@@ -116,7 +116,7 @@ harness release-notes changelog [--check]
 | `render` | Prints the release notes of a version or run (the newest by default), or writes them with `--out`. Offline. |
 | `release` | The release step: creates the GitHub release with `gh`. See below. |
 | `check` | The format check over the pending changesets. Offline. |
-| `backfill` | Rebuilds the data file from the repository's Version Packages commits, with PR links and release dates from GitHub (`--offline` without them). `--from` starts at a version of the first package. |
+| `backfill` | Rebuilds the data file from the repository's Version Packages commits, with PR links and release dates from GitHub (`--offline` without them). `--from` starts at a version of the first package. It reads every Version Packages commit, also ones on merged branches (`git log --full-history`), and asks GitHub for the PRs in batches of 25 commits per GraphQL request (it was two calls per changeset; the release date is still one call per run); if a batch fails it warns and asks one commit at a time. |
 | `changelog` | Rewrites the root changelog from the data file; `--check` fails when it is stale. Offline. |
 
 `--dir` sets the repository root and `--config` the configuration file. Exit codes: `0` done, `1`
@@ -190,7 +190,7 @@ This site's own [changelog](/harness/changelog/) is built that way.
 4. Run `harness release-notes backfill` once to record the history, write the summarised block for
    the releases before it by hand, then `harness release-notes changelog`.
 5. For a docs page, copy this site's `site/src/components/changelog/` (`Changelog.astro`,
-   `Entry.astro`, `UpgradeList.astro`), `site/src/styles/changelog.css`,
+   `Entry.astro`, `UpgradeList.astro`), `site/src/styles/changelog.css` (a copy does not update itself: recopy the file to pick up a fix such as the upgrading summaries' code weight),
    `site/src/changelog/` (`releases.ts`, and `markdown.ts` for block Markdown), the page
    `site/src/content/docs/changelog.mdx` and `site/scripts/changelog-checks.ts` with the call in
    `check-build.ts`. The component renders either shape from the view.

@@ -358,7 +358,8 @@
 }
 
 .nc-cl-prose code,
-.nc-cl-line code {
+.nc-cl-line code,
+.nc-cl-todo__what code {
   padding: 0.08em 0.3em;
   border-radius: 3px;
   background: var(--nc-code-bg);
@@ -444,6 +445,11 @@
   font-weight: 600;
   line-height: 1.55;
   color: var(--nc-text-strong);
+}
+
+/* The summary is bold text; code inside it keeps its own weight, as the mono font has no bold to use. */
+.nc-cl .nc-cl-todo__what code {
+  font-weight: 400;
 }
 
 .nc-cl-todo .nc-cl-prose + .nc-cl-prose {
