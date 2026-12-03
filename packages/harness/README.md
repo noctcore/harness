@@ -195,8 +195,8 @@ scheduled workflow that your repo wires catches it.
 
 Release notes for a changesets repository, in one of two shapes: `fixed` (every package shares a
 version; one GitHub release per version, tagged `v1.2.0`) or `independent` (one release per publish
-run, named and tagged by its date, `2026-12-02` and `2026-12-02.2`, listing every package and
-version it published). Each changeset is written in a short entry format (a one-line summary, then
+run, named and tagged by the date of its version step, `2026-12-02` and `2026-12-02.2`, listing
+every package and version it published). Each changeset is written in a short entry format (a one-line summary, then
 `Behaviour change:`, `Action needed:` and `Docs:` paragraphs), and the notes are recorded in a
 committed data file the root `CHANGELOG.md`, the GitHub release and a docs changelog page are all
 rendered from.

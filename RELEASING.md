@@ -15,8 +15,8 @@ workflow (`.github/workflows/release.yml`).
    push an empty commit to its branch) so the required checks run, then merge it.
 4. Merging the Version Packages PR, with no changesets pending, publishes to npm, pushes the
    release tags (`@noctcore/harness@x.y.z`), and creates one GitHub release for the publish run,
-   named and tagged by its date (`2026-12-02`; a second run that day is `2026-12-02.2`), listing
-   every package and version it published. Nothing else publishes.
+   named and tagged by the date of its version step (`2026-12-02`; a second run that day is
+   `2026-12-02.2`), listing every package and version it published. Nothing else publishes.
 
 If the publish worked but the GitHub release was not created, run the `release` workflow by hand
 from `main`: with nothing pending, it creates the missing release for the newest run when every

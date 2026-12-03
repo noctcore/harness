@@ -25,8 +25,10 @@ A repository releases in one of two shapes, set by `shape` in the configuration.
 | The release lists | the version's entries | every package and version the run published, then its entries |
 | Data file | `{ "versions": [...] }` | `{ "runs": [...] }` |
 
-The run id is given by the version step from the data file itself (the date, then `.2`, `.3` for
-later runs that day), so re-running the step changes nothing, and the release step never guesses.
+The run id is the date of the version step (UTC), not of the publish: the version step records it
+in the data file (the date, then `.2`, `.3` for later runs that day), so the Version Packages PR
+shows the exact id that will be released, and a PR merged a day later still releases under the
+date it shows. Re-running the step changes nothing, and the release step never guesses.
 The per-package tags (`@scope/name@1.2.0`) that `changeset publish` pushes stay as they are.
 
 ## Configuration
@@ -173,8 +175,14 @@ This site's own [changelog](/harness/changelog/) is built that way.
 
 ## Adopting it
 
-1. Add `.noctcore/release-notes.json`, and set `changelog` in `.changeset/config.json` to
-   `@noctcore/harness/changesets-changelog`.
+1. Add `@noctcore/harness` as a devDependency of the repository root (the `package.json` beside
+   `.changeset/`), add `.noctcore/release-notes.json`, and set `changelog` in
+   `.changeset/config.json` to `@noctcore/harness/changesets-changelog`. changesets resolves that
+   hook from `.changeset/`, so the package must be installed at the root: with a strict linker
+   (bun's isolated installs, pnpm), a copy that only a workspace package depends on is not found,
+   and the version step fails with `Cannot find package '@noctcore/harness'`. A dry run of the
+   version step in the changeset workflow (write a throwaway changeset, then run
+   `version-packages`; harness's own `changeset.yml` has one) catches that on the pull request.
 2. Scripts: `"version-packages": "harness release-notes version"` (plus your lockfile refresh) as
    the `version` input of `changesets/action`, `"check:changesets": "harness release-notes check"`
    in the changeset workflow, and `"release-notes": "harness release-notes"`.

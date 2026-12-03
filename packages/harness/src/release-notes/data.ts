@@ -225,7 +225,11 @@ export function upsertRun(data: IndependentReleaseData, record: RunRecord): Inde
   return { ...data, runs };
 }
 
-/** The id of a new run on `date`: the date, or the date with the next same-day suffix. */
+/**
+ * The id of a new run whose version step ran on `date` (UTC): the date, or the
+ * date with the next same-day suffix. The id is the version step's date, not
+ * the publish date, so the Version Packages PR shows the id that is released.
+ */
 export function nextRunId(runs: readonly Pick<RunRecord, 'id'>[], date: string): string {
   const sameDay = runs.filter((run) => run.id.slice(0, 10) === date);
   if (sameDay.length === 0) return date;

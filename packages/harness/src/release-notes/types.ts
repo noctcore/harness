@@ -93,11 +93,14 @@ export interface PublishedPackage {
 /** `independent` shape: one publish run, which may release several packages at their own versions. */
 export interface RunRecord {
   /**
-   * The run's name and its GitHub release tag: the date, with `.2`, `.3` and
-   * so on for a later run the same day (`2026-12-02`, `2026-12-02.2`).
+   * The run's name and its GitHub release tag: the date of the version step
+   * (UTC), with `.2`, `.3` and so on for a later run the same day
+   * (`2026-12-02`, `2026-12-02.2`). It is fixed when the version step runs, so
+   * the Version Packages PR shows the id that will be released; a merge on a
+   * later day keeps it.
    */
   readonly id: string;
-  /** `YYYY-MM-DD`, UTC. */
+  /** `YYYY-MM-DD` (UTC): the day of the version step, not of the publish. */
   readonly date: string;
   /** Every package the run publishes, in the configured order. */
   readonly packages: readonly PublishedPackage[];

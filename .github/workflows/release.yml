@@ -23,9 +23,9 @@ name: release
 # tags (`@noctcore/<name>@<version>`) through the GitHub API with the `github-token`
 # input, so the checkout keeps no git credentials. It creates no GitHub releases
 # (`create-github-releases: false`): the step after it creates one combined release per
-# publish run, named and tagged by the run's date (`2026-12-02`, a second run that day
-# `2026-12-02.2`), listing every package and version it published, with notes rendered
-# from changelog/releases.json. Tags and the release are created only when something was
+# publish run, named and tagged by the run's date, the day of the version step
+# (`2026-12-02`, a second run that day `2026-12-02.2`), listing every package and
+# version it published, with notes rendered from changelog/releases.json. Tags and the release are created only when something was
 # published, so a run with nothing to publish creates none.
 #
 # If the publish succeeded but the release step did not (or failed before it), run the
