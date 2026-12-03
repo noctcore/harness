@@ -9,11 +9,12 @@
  * The module self-invokes only when executed as the `harness` bin (a
  * symlink-safe entry check), never on import.
  */
-import { spawnSync } from 'node:child_process';
 import { mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
+
+import { spawnSync } from 'cross-spawn';
 
 import {
   applyCatalog,
@@ -310,8 +311,18 @@ function readVersion(): string {
   }
 }
 
-/** The real Node-backed IO: `node:fs` reads and `node:child_process` spawns. */
-export function nodeIO(): CliIO {
+/**
+ * Optional seam for testing the process launcher.
+ * Production callers use cross-spawn's platform-aware spawnSync.
+ */
+interface NodeIOOptions {
+  spawnSync?: typeof spawnSync;
+}
+
+/** The real Node-backed IO: `node:fs` reads and cross-platform spawns. */
+export function nodeIO(options: NodeIOOptions = {}): CliIO {
+  const spawnProcess = options.spawnSync ?? spawnSync;
+
   return {
     cwd: process.cwd(),
     read(absolutePath) {
@@ -322,7 +333,7 @@ export function nodeIO(): CliIO {
       }
     },
     spawn(program, args, options) {
-      const res = spawnSync(program, args, {
+      const res = spawnProcess(program, args, {
         cwd: options.cwd,
         timeout: options.timeoutMs,
         killSignal: 'SIGKILL',

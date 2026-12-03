@@ -11,6 +11,14 @@ npx @noctcore/harness check
 Run it from the repo root (or pass `--dir <path>`). If there is no `.noctcore/harness.json`, the
 runner exits `0` — the lock is opt-in-by-presence.
 
+### How check commands are started
+
+Each `checks[].command` is treated as an executable followed by arguments, not as a portable
+shell script. The runner uses `cross-spawn` to launch commands. On Windows, it resolves and
+runs `.cmd` and `.bat` shims such as `pnpm`, `npm`, `yarn` and `npx` through `cmd.exe`;
+on POSIX systems, executables are started directly. Shell syntax such as pipes, redirects
+and variable expansion is not supported across platforms.
+
 ## What it does
 
 For every enabled check that declares a `command`, the runner prints the command, runs it in the

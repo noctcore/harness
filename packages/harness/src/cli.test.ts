@@ -1,8 +1,10 @@
+import { spawnSync as nodeSpawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import type { spawnSync } from 'cross-spawn';
 
 import { type CliIO, nodeIO, runCli } from './cli.js';
 import type { SpawnResult } from './run.js';
@@ -360,6 +362,112 @@ describe('runCli check — real nodeIO over a fixture directory', () => {
 
 // A couple of runs through the un-wrapped nodeIO so its stdout/stderr writers
 // are exercised too (writes a short line to the real streams).
+describe('nodeIO Windows command launching', () => {
+  test('uses cmd.exe for .cmd shims when win32 is stubbed', () => {
+    const script = String.raw`
+      import cp from 'node:child_process';
+      import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+      import os from 'node:os';
+      import path from 'node:path';
+
+      Object.defineProperty(process, 'platform', { value: 'win32' });
+      process.env.comspec = 'cmd.exe';
+
+      const calls = [];
+      cp.spawnSync = (command, args, options) => {
+        calls.push({ command, args, options });
+        return {
+          pid: 123,
+          output: [],
+          stdout: '',
+          stderr: '',
+          status: 0,
+          signal: null,
+        };
+      };
+
+      const { spawnSync } = await import('cross-spawn');
+      const dir = mkdtempSync(path.join(os.tmpdir(), 'cross-spawn-win32-'));
+
+      try {
+        const shim = path.join(dir, 'npm.cmd');
+        writeFileSync(shim, '');
+        const result = spawnSync(shim, ['--version'], { cwd: dir });
+
+        process.stdout.write(JSON.stringify({
+          status: result.status,
+          command: calls[0]?.command,
+          args: calls[0]?.args,
+          windowsVerbatimArguments: calls[0]?.options.windowsVerbatimArguments,
+        }));
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    `;
+
+    const child = nodeSpawnSync(process.execPath, ['--input-type=module', '-e', script], {
+      cwd: path.resolve(import.meta.dir, '..'),
+      encoding: 'utf8',
+      timeout: 10_000,
+    });
+
+    expect(child.status).toBe(0);
+    const result = JSON.parse(child.stdout);
+    expect(result.status).toBe(0);
+    expect(result.command).toBe('cmd.exe');
+    expect(result.args).toContain('/c');
+    expect(result.windowsVerbatimArguments).toBe(true);
+  });
+
+  test('passes package-manager commands to cross-spawn without a shell', () => {
+    const calls: {
+      program: string;
+      args: string[];
+      options: { cwd?: string; shell?: boolean };
+    }[] = [];
+    const fakeSpawn = ((
+      program: string,
+      args: readonly string[],
+      options: { cwd?: string; shell?: boolean },
+    ) => {
+      calls.push({ program, args: [...args], options });
+      return {
+        pid: 123,
+        output: [],
+        stdout: '',
+        stderr: '',
+        status: 0,
+        signal: null,
+      };
+    }) as unknown as typeof spawnSync;
+
+    const io = nodeIO({ spawnSync: fakeSpawn });
+    const result = io.spawn('pnpm', ['run', 'build'], {
+      cwd: '/repo',
+      timeoutMs: 1000,
+    });
+
+    expect(result.status).toBe(0);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.program).toBe('pnpm');
+    expect(calls[0]?.args).toEqual(['run', 'build']);
+    expect(calls[0]?.options.cwd).toBe('/repo');
+    expect(calls[0]?.options.shell).toBeUndefined();
+  });
+
+  if (process.platform === 'win32') {
+    test('launches the Windows npm.cmd shim', () => {
+      const result = nodeIO().spawn('npm', ['--version'], {
+        cwd: process.cwd(),
+        timeoutMs: 10_000,
+      });
+
+      expect(result.status).toBe(0);
+      expect(result.stdout.trim()).toMatch(/^\d+\.\d+/u);
+    });
+  }
+});
+
 describe('nodeIO writers', () => {
   test('--version through the real nodeIO', () => {
     expect(runCli(['--version'], nodeIO())).toBe(0);
