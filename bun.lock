@@ -10,6 +10,7 @@
         "@commitlint/cli": "^21.2.4",
         "@commitlint/config-conventional": "^21.2.4",
         "@eslint/js": "^10.0.0",
+        "@noctcore/harness": "workspace:*",
         "@types/bun": "^1.4.4",
         "@types/node": "22.20.5",
         "eslint": "^10.14.0",

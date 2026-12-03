@@ -13,6 +13,11 @@ name: changeset
 # `Behaviour change:`, `Action needed:` and `Docs:` paragraphs, and only the packages
 # this repository releases. It runs the built `harness release-notes check`.
 #
+# The version dry run runs the real version step (`bun run version-packages`)
+# with the repository's own .changeset/config.json on a throwaway changeset, so a
+# changelog hook that cannot be resolved fails on the pull request instead of on
+# the next push to main. Nothing is committed or pushed; it is the job's last step.
+#
 # Skipped for the Version Packages PR (it consumes changesets) and for
 # Dependabot, whose dependency bumps are released with the next real change.
 on:
@@ -42,3 +47,8 @@ jobs:
           BASE_REF: ${{ github.base_ref }}
       - run: bun run --filter '@noctcore/harness' build
       - run: bun run check:changesets
+      - name: Dry run the version step
+        run: |
+          printf -- "---\n'@noctcore/harness': patch\n---\n\nA throwaway entry for the version dry run.\n" > .changeset/zz-version-dry-run.md
+          bun run version-packages
+          git status --short
