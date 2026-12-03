@@ -55,9 +55,18 @@ const ACCEPTED: Record<string, string> = {
   'a tab after the colon': "---\n'a':\tpatch\n---\n\nT.\n",
   'text with a horizontal rule': "---\n'a': patch\n---\n\nOne.\n\n---\n\nTwo.\n",
   'a hash inside a quoted name': "---\n'a#b': patch\n---\n\nT.\n",
+  'a tab before the colon': "---\n'a'\t: patch\n---\n\nT.\n",
+  'a trailing tab': "---\n'a': patch\t\n---\n\nT.\n",
+  'a tab before a comment': "---\n'a': patch\t# c\n---\n\nT.\n",
+  'a tab inside a flow mapping': "---\n{\t'a': patch }\n---\n\nT.\n",
+  'a value line indented by a space, then a tab': "---\n'a':\n \tpatch\n---\n\nT.\n",
 };
 
 const REFUSED: Record<string, string> = {
+  // YAML refuses a tab where indentation is read.
+  'a key line indented by a tab': "---\n\t'a': patch\n---\n\nT.\n",
+  'a key line indented by a space, then a tab': "---\n \t'a': patch\n---\n\nT.\n",
+  'a value line indented by a tab': "---\n'a':\n\tpatch\n---\n\nT.\n",
   // YAML reserves `@` at the start of a plain scalar, so a scoped name must be quoted.
   'an unquoted scoped name': '---\n@noctcore/auth: minor\n---\n\nText.\n',
   'no front matter': 'Just text.',
@@ -97,6 +106,9 @@ describe('front matter, as changesets reads it', () => {
     );
     expect(() => parseChangesetFile('text')).toThrow(/missing or invalid frontmatter/u);
     expect(() => parseChangesetFile("---\n'a': patch\n'a': minor\n---\n")).toThrow(/named twice/u);
+    expect(() => parseChangesetFile("---\n\t'a': patch\n---\n")).toThrow(
+      /a tab indents this line/u,
+    );
   });
 });
 

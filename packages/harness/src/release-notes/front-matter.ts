@@ -280,6 +280,12 @@ function readPairs(frontMatter: string): [string, string | null][] {
     fail('frontmatter must be an object mapping package names to version types, not a list');
   }
   const indent = /^[ \t]*/u.exec(lines[0] ?? '')?.[0] ?? '';
+  // YAML refuses a tab where indentation is read, as changesets does.
+  const tabIndent = (line: string): never =>
+    fail(
+      `invalid YAML in frontmatter: a tab indents this line; indent with spaces: ${JSON.stringify(line)}`,
+    );
+  if (indent.includes('\t')) tabIndent(lines[0] ?? '');
   const pairs: [string, string | null][] = [];
   // A value may sit on the next, more indented line (`name:` then `  minor`).
   let awaitingValue = false;
@@ -287,6 +293,7 @@ function readPairs(frontMatter: string): [string, string | null][] {
     const own = line.startsWith(indent) && !/^[ \t]/u.test(line.slice(indent.length));
     const last = pairs.at(-1);
     if (!own && awaitingValue && last !== undefined && line.startsWith(indent)) {
+      if (line.slice(indent.length).startsWith('\t')) tabIndent(line);
       const [, value] = blockPair(`x: ${line.trim()}`);
       pairs[pairs.length - 1] = [last[0], value];
       awaitingValue = false;
