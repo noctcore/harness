@@ -46,6 +46,7 @@ import { type FetchLike, githubApi, onNpm } from './release-notes/github.js';
 import { type GitHubApi, resolveOrigins } from './release-notes/origins.js';
 import {
   decideRecovery,
+  existingReleaseProblem,
   parsePublishedPackages,
   releaseArgs,
   releaseTarget,
@@ -346,7 +347,20 @@ async function release(context: Context): Promise<void> {
   if (!result.ok) fail(result.message);
   const { target } = result;
 
-  if (gh(context, ['release', 'view', target.tag, '--json', 'tagName']).status === 0) {
+  const existing = gh(context, ['release', 'view', target.tag, '--json', 'tagName,name,body']);
+  if (existing.status === 0) {
+    let fields: { name?: unknown; body?: unknown } = {};
+    try {
+      fields = JSON.parse(existing.stdout) as { name?: unknown; body?: unknown };
+    } catch {
+      // An unreadable answer compares as an empty release, so it fails below.
+    }
+    const problem = existingReleaseProblem(fields, target.tag, notesOf(target.record, config));
+    if (problem !== null) {
+      fail(
+        `a release tagged ${target.tag} exists but does not cover this release (${problem}); check it on GitHub before running the step again`,
+      );
+    }
     io.stdout(`release-notes: the release ${target.tag} exists, nothing to do`);
     return;
   }

@@ -1,6 +1,12 @@
 import { describe, expect, test } from 'bun:test';
 
-import { decideRecovery, parsePublishedPackages, releaseArgs, releaseTarget } from './release.js';
+import {
+  decideRecovery,
+  existingReleaseProblem,
+  parsePublishedPackages,
+  releaseArgs,
+  releaseTarget,
+} from './release.js';
 import { AUTH, HARNESS } from './test-configs.js';
 import type { FixedReleaseData, IndependentReleaseData } from './types.js';
 
@@ -213,5 +219,45 @@ describe('decideRecovery', () => {
       action: 'fail',
       message: expect.stringContaining('could not ask npm') as unknown as string,
     });
+  });
+});
+
+describe('existingReleaseProblem', () => {
+  const run = 'This run published `@acme/a` 0.2.0 and `@acme/b` 0.1.1.\n\n### New\n\n- x\n';
+  const version =
+    '> [!WARNING]\n> Early.\n\nEvery package is released at 0.2.0, and they are meant to be upgraded together: `@acme/a`.\n';
+
+  test('passes a release with the tag as its title and the line of the same run or version', () => {
+    expect(
+      existingReleaseProblem(
+        { name: '2026-12-02', body: `${run}edited by hand` },
+        '2026-12-02',
+        run,
+      ),
+    ).toBeNull();
+    expect(
+      existingReleaseProblem(
+        { name: 'v0.2.0', body: version.replace(/\n/gu, '\r\n') },
+        'v0.2.0',
+        version,
+      ),
+    ).toBeNull();
+  });
+
+  test('names what differs: another run under the tag, another title, a missing body', () => {
+    const other = 'This run published `@acme/a` 0.1.9.\n';
+    expect(
+      existingReleaseProblem({ name: '2026-12-02', body: other }, '2026-12-02', run),
+    ).toContain('its body does not say "This run published `@acme/a` 0.2.0 and `@acme/b` 0.1.1."');
+    expect(existingReleaseProblem({ name: 'Release', body: run }, '2026-12-02', run)).toBe(
+      'its title is "Release", not "2026-12-02"',
+    );
+    expect(existingReleaseProblem({}, 'v0.2.0', version)).toContain('its title is ""');
+    expect(existingReleaseProblem({ name: 'v0.2.0' }, 'v0.2.0', version)).toContain(
+      'its body does not say',
+    );
+    expect(existingReleaseProblem({ name: 'v0.2.0', body: 'x' }, 'v0.2.0', 'no lead\n')).toBe(
+      'the notes name no version or run to compare it with',
+    );
   });
 });

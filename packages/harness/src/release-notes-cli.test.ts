@@ -120,11 +120,15 @@ interface Harness {
   readonly gh: { args: readonly string[]; notes?: string }[];
 }
 
+/** A release the fake `gh` has: a tag alone (titled by it, empty body), or with its title and body. */
+type ExistingRelease =
+  string | { readonly tag: string; readonly name: string; readonly body: string };
+
 /** IO with a fake `gh` (releases in `existing` exist) and a fake GitHub API (every commit is PR 7, closing #3). */
 function harness(
   root: string,
   env: Record<string, string> = {},
-  existing: readonly string[] = [],
+  existing: readonly ExistingRelease[] = [],
 ): Harness {
   const out: string[] = [];
   const err: string[] = [];
@@ -149,7 +153,18 @@ function harness(
       args,
       notes: notesAt < 0 ? undefined : readFileSync(args[notesAt + 1] ?? '', 'utf8'),
     });
-    if (args[1] === 'view') return { status: existing.includes(args[2] ?? '') ? 0 : 1, stdout: '' };
+    if (args[1] === 'view') {
+      const found = existing
+        .map((release) =>
+          typeof release === 'string' ? { tag: release, name: release, body: '' } : release,
+        )
+        .find((release) => release.tag === args[2]);
+      if (found === undefined) return { status: 1, stdout: '' };
+      return {
+        status: 0,
+        stdout: JSON.stringify({ tagName: found.tag, name: found.name, body: found.body }),
+      };
+    }
     return { status: 0, stdout: '' };
   };
   return {
@@ -244,7 +259,7 @@ The full history is on the [changelog page](https://acme.dev/tools/changelog/) a
     });
     expect(await runReleaseNotesCli(['release'], publish.io)).toBe(0);
     expect(publish.gh.map((call) => call.args.join(' '))).toEqual([
-      'release view v0.2.0 --json tagName',
+      'release view v0.2.0 --json tagName,name,body',
       expect.stringMatching(
         /^release create v0\.2\.0 --target f00d --title v0\.2\.0 --notes-file \S+ --latest$/u,
       ),
@@ -254,10 +269,27 @@ The full history is on the [changelog page](https://acme.dev/tools/changelog/) a
     const again = harness(
       root,
       { PUBLISHED_PACKAGES: '[{"name":"@acme/core","version":"0.2.0"}]' },
-      ['v0.2.0'],
+      [{ tag: 'v0.2.0', name: 'v0.2.0', body: notes }],
     );
     expect(await runReleaseNotesCli(['release'], again.io)).toBe(0);
     expect(again.out).toEqual(['release-notes: the release v0.2.0 exists, nothing to do']);
+
+    // A release under the tag that is not this one fails loudly instead.
+    for (const other of [
+      { tag: 'v0.2.0', name: 'v0.2.0', body: 'Every package is released at 0.1.9, and so on.' },
+      { tag: 'v0.2.0', name: 'Something else', body: notes },
+    ]) {
+      const clash = harness(
+        root,
+        { PUBLISHED_PACKAGES: '[{"name":"@acme/core","version":"0.2.0"}]' },
+        [other],
+      );
+      expect(await runReleaseNotesCli(['release'], clash.io)).toBe(1);
+      expect(clash.err.join('\n')).toContain(
+        'a release tagged v0.2.0 exists but does not cover this release',
+      );
+      expect(clash.gh.some((call) => call.args[1] === 'create')).toBe(false);
+    }
 
     const wrong = harness(root, {
       PUBLISHED_PACKAGES: '[{"name":"@acme/core","version":"0.1.0"}]',

@@ -212,3 +212,27 @@ export async function decideRecovery(input: {
         : `could not ask npm whether ${input.name} is published, and there is no tag ${tagList}`,
   };
 }
+
+/** The lines of release notes that say what a release covers: its version (fixed) or what its run published (independent). */
+const COVER_LINE = /^(?:Every package is released at |This run published ).*$/mu;
+
+/**
+ * Whether a GitHub release that already exists under the target tag covers
+ * the same release: its title is the tag, and its body holds the line of the
+ * notes that names the version, or every package and version of the run.
+ * Null when it does; otherwise why not, for a loud failure (a tag reused by a
+ * different run must never pass as "nothing to do").
+ */
+export function existingReleaseProblem(
+  existing: { readonly name?: unknown; readonly body?: unknown },
+  tag: string,
+  notes: string,
+): string | null {
+  const name = typeof existing.name === 'string' ? existing.name : '';
+  const body = typeof existing.body === 'string' ? existing.body.replace(/\r\n/gu, '\n') : '';
+  if (name !== tag) return `its title is ${JSON.stringify(name)}, not ${JSON.stringify(tag)}`;
+  const line = COVER_LINE.exec(notes)?.[0];
+  if (line === undefined) return 'the notes name no version or run to compare it with';
+  if (!body.includes(line)) return `its body does not say ${JSON.stringify(line)}`;
+  return null;
+}

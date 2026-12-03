@@ -51,6 +51,7 @@ export { resolveOrigins } from './release-notes/origins.js';
 export type { Recovery, ReleaseTarget, TargetResult } from './release-notes/release.js';
 export {
   decideRecovery,
+  existingReleaseProblem,
   parsePublishedPackages,
   releaseArgs,
   releaseTarget,
