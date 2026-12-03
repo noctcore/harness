@@ -33,6 +33,22 @@ export type FetchLike = (
   init: FetchInit,
 ) => Promise<{ readonly ok: boolean; readonly status: number; json(): Promise<unknown> }>;
 
+const COMMIT_SHA = /^[0-9a-f]{7,64}$/u;
+/** Commits per GraphQL query: each asks for up to 5 PRs with up to 50 issues, far under the node limit. */
+const BATCH_SIZE = 25;
+const COMMIT_PULLS =
+  'associatedPullRequests(first:5){nodes{number mergedAt closingIssuesReferences(first:50){nodes{number}}}}';
+
+interface CommitPulls {
+  associatedPullRequests?: {
+    nodes?: Array<{
+      number: number;
+      mergedAt: string | null;
+      closingIssuesReferences?: { nodes?: Array<{ number: number }> };
+    }>;
+  };
+}
+
 const REPO = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/u;
 
 /** Whether a repository slug is safe to put in an API path: owner/name with no `.` or `..` segment. */
@@ -70,6 +86,18 @@ export function githubApi(options: {
     return response.json();
   }
 
+  async function graphql(query: string, variables: Record<string, unknown>): Promise<unknown> {
+    const response = await fetchFn(`${GITHUB_API}/graphql`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ query, variables }),
+      redirect: 'error',
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    if (!response.ok) throw new Error(`GraphQL answered ${response.status}`);
+    return response.json();
+  }
+
   return {
     async pullForCommit(sha) {
       if (!/^[0-9a-f]{7,64}$/u.test(sha)) throw new Error(`not a commit sha: ${sha}`);
@@ -83,15 +111,7 @@ export function githubApi(options: {
     async closingIssues(pr) {
       const query =
         'query($owner:String!,$name:String!,$pr:Int!){repository(owner:$owner,name:$name){pullRequest(number:$pr){closingIssuesReferences(first:50){nodes{number}}}}}';
-      const response = await fetchFn(`${GITHUB_API}/graphql`, {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({ query, variables: { owner, name, pr } }),
-        redirect: 'error',
-        signal: AbortSignal.timeout(timeoutMs),
-      });
-      if (!response.ok) throw new Error(`GraphQL answered ${response.status}`);
-      const result = (await response.json()) as {
+      const result = (await graphql(query, { owner, name, pr })) as {
         data?: {
           repository?: {
             pullRequest?: { closingIssuesReferences?: { nodes?: Array<{ number: number }> } };
@@ -100,6 +120,41 @@ export function githubApi(options: {
       };
       const nodes = result.data?.repository?.pullRequest?.closingIssuesReferences?.nodes ?? [];
       return nodes.map((node) => node.number).sort((a, b) => a - b);
+    },
+
+    async originsForCommits(shas) {
+      const found = new Map<string, { pr: number | null; issues: number[] }>();
+      const valid = shas.filter((sha) => COMMIT_SHA.test(sha));
+      for (const sha of shas) if (!COMMIT_SHA.test(sha)) found.set(sha, { pr: null, issues: [] });
+      for (let start = 0; start < valid.length; start += BATCH_SIZE) {
+        const chunk = valid.slice(start, start + BATCH_SIZE);
+        // The shas are hex (checked above), so they are safe inside the query text.
+        const fields = chunk
+          .map((sha, i) => `c${i}:object(oid:"${sha}"){...on Commit{${COMMIT_PULLS}}}`)
+          .join(' ');
+        const result = (await graphql(
+          `query($owner:String!,$name:String!){repository(owner:$owner,name:$name){${fields}}}`,
+          { owner, name },
+        )) as {
+          errors?: Array<{ message?: string }>;
+          data?: { repository?: Record<string, CommitPulls | null> | null };
+        };
+        const repository = result.data?.repository;
+        if (repository === undefined || repository === null) {
+          throw new Error(result.errors?.[0]?.message ?? 'GraphQL answered without a repository');
+        }
+        chunk.forEach((sha, i) => {
+          const pulls = repository[`c${i}`]?.associatedPullRequests?.nodes ?? [];
+          const merged = pulls.find((pull) => pull.mergedAt !== null);
+          found.set(sha, {
+            pr: merged?.number ?? null,
+            issues: (merged?.closingIssuesReferences?.nodes ?? [])
+              .map((node) => node.number)
+              .sort((a, b) => a - b),
+          });
+        });
+      }
+      return found;
     },
 
     async releaseDate(tag) {

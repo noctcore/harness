@@ -1,3 +1,6 @@
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+
 import { describe, expect, test } from 'bun:test';
 
 import { type FetchInit, type FetchLike, githubApi, isRepoSlug, onNpm } from './github.js';
@@ -129,10 +132,95 @@ describe('githubApi', () => {
       warn: (m) => warnings.push(m),
     });
     expect(origins).toEqual({ one: { pr: null, issues: [], commit: 'abc1234' } });
-    expect(warnings).toHaveLength(1);
-    expect(warnings[0]).toContain('could not look up the PR of one (abc1234)');
-    expect(graphql).toBe(2);
+    // The batch times out first (one warning), then the per-commit lookup does too.
+    expect(warnings).toHaveLength(2);
+    expect(warnings[0]).toContain('could not look up the PRs in one batch');
+    expect(warnings[1]).toContain('could not look up the PR of one (abc1234)');
+    expect(graphql).toBe(3);
     expect(Date.now() - started).toBeLessThan(5_000);
+  });
+});
+
+describe('originsForCommits (one GraphQL call for many commits)', () => {
+  // Recorded from the real API for noctcore/harness: three merged PRs and a commit it does not know.
+  const recorded = JSON.parse(
+    readFileSync(
+      path.resolve(
+        import.meta.dirname,
+        '..',
+        '..',
+        'fixtures',
+        'release-notes',
+        'github-commit-pulls.json',
+      ),
+      'utf8',
+    ),
+  ) as unknown;
+  const SHAS = [
+    '0ae04c916d99b0edd5d281d5d6e39e45955094c1',
+    '8f2f305d843d8e8f534718e91bec9df6a023c64a',
+    'ee94613be45e3304b5fc06ad34dc8ddee6c73dd4',
+    '1111111111111111111111111111111111111111',
+  ];
+
+  test('answers every commit from one request, in the shape of the recorded response', async () => {
+    const { fetch, calls } = fake(() => ({ status: 200, body: recorded }));
+    const api = githubApi({ token: 't', repo: 'noctcore/harness', fetch });
+    const found = await api.originsForCommits?.(SHAS);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.url).toBe('https://api.github.com/graphql');
+    const sent = JSON.parse(calls[0]?.init.body ?? '{}') as { query: string };
+    for (const [i, sha] of SHAS.entries())
+      expect(sent.query).toContain(`c${i}:object(oid:"${sha}")`);
+    expect(Object.fromEntries(found ?? [])).toEqual({
+      [SHAS[0] ?? '']: { pr: 45, issues: [28, 29] },
+      [SHAS[1] ?? '']: { pr: 44, issues: [35] },
+      [SHAS[2] ?? '']: { pr: 43, issues: [31, 32] },
+      [SHAS[3] ?? '']: { pr: null, issues: [] },
+    });
+  });
+
+  test('skips an unmerged PR, never sends a non-hex sha and splits a long list', async () => {
+    const { fetch, calls } = fake((_url, init) => {
+      const query = (JSON.parse(init.body ?? '{}') as { query: string }).query;
+      const aliases = [...query.matchAll(/(c\d+):object/gu)].map((m) => m[1] ?? '');
+      return {
+        status: 200,
+        body: {
+          data: {
+            repository: Object.fromEntries(
+              aliases.map((alias) => [
+                alias,
+                {
+                  associatedPullRequests: {
+                    nodes: [
+                      { number: 1, mergedAt: null, closingIssuesReferences: { nodes: [] } },
+                      { number: 2, mergedAt: '2026-01-01', closingIssuesReferences: { nodes: [] } },
+                    ],
+                  },
+                },
+              ]),
+            ),
+          },
+        },
+      };
+    });
+    const api = githubApi({ token: 't', repo: 'a/b', fetch });
+    const many = Array.from({ length: 60 }, (_, i) => i.toString(16).padStart(40, '0'));
+    const found = await api.originsForCommits?.([...many, 'x"){evil}']);
+    expect(calls).toHaveLength(3);
+    expect(calls.every((call) => !call.init.body?.includes('evil'))).toBe(true);
+    expect(found?.get(many[59] ?? '')).toEqual({ pr: 2, issues: [] });
+    expect(found?.get('x"){evil}')).toEqual({ pr: null, issues: [] });
+  });
+
+  test('fails on a GraphQL error so the caller can ask one commit at a time', async () => {
+    const { fetch } = fake(() => ({
+      status: 200,
+      body: { data: null, errors: [{ message: 'rate limited' }] },
+    }));
+    const api = githubApi({ token: 't', repo: 'a/b', fetch });
+    await expect(api.originsForCommits?.(SHAS)).rejects.toThrow('rate limited');
   });
 });
 
@@ -152,6 +240,59 @@ describe('onNpm', () => {
     expect(Date.now() - started).toBeLessThan(1_000);
     expect(await onNpm('../x', '1.0.0', { fetch })).toBeNull();
     expect(calls).toHaveLength(3);
+  });
+});
+
+describe('resolveOrigins with a batch lookup', () => {
+  const never = (): never => {
+    throw new Error('asked one commit at a time');
+  };
+
+  test('asks once for all commits and never per commit', async () => {
+    let batches = 0;
+    const origins = await resolveOrigins(['a', 'b', 'c'], {
+      addingCommit: (id) => ({ a: 'c1', b: 'c2', c: 'c1' })[id] ?? null,
+      github: {
+        pullForCommit: never,
+        closingIssues: never,
+        releaseDate: () => Promise.resolve(null),
+        originsForCommits: (shas) => {
+          batches += 1;
+          expect(shas).toEqual(['c1', 'c2']);
+          return Promise.resolve(
+            new Map([
+              ['c1', { pr: 41, issues: [7] }],
+              ['c2', { pr: null, issues: [] }],
+            ]),
+          );
+        },
+      },
+      warn: never,
+    });
+    expect(batches).toBe(1);
+    expect(origins).toEqual({
+      a: { pr: 41, issues: [7], commit: 'c1' },
+      b: { pr: null, issues: [], commit: 'c2' },
+      c: { pr: 41, issues: [7], commit: 'c1' },
+    });
+  });
+
+  test('falls back to one commit at a time, with a warning, when the batch fails', async () => {
+    const warnings: string[] = [];
+    const origins = await resolveOrigins(['a'], {
+      addingCommit: () => 'c1',
+      github: {
+        pullForCommit: () => Promise.resolve(5),
+        closingIssues: () => Promise.resolve([2]),
+        releaseDate: () => Promise.resolve(null),
+        originsForCommits: () => Promise.reject(new Error('rate limited')),
+      },
+      warn: (m) => warnings.push(m),
+    });
+    expect(origins).toEqual({ a: { pr: 5, issues: [2], commit: 'c1' } });
+    expect(warnings).toEqual([
+      'could not look up the PRs in one batch, asking one commit at a time: rate limited',
+    ]);
   });
 });
 

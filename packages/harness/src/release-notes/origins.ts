@@ -18,6 +18,15 @@ export interface GitHubApi {
   closingIssues(pr: number): Promise<number[]>;
   /** When the release with this tag was published (ISO 8601), if it exists. */
   releaseDate(tag: string): Promise<string | null>;
+  /**
+   * The pull request and closed issues of many commits in as few calls as the
+   * API allows. A commit with no merged PR (or that GitHub does not know) is
+   * answered with `pr: null`. Optional: without it, `resolveOrigins` asks per
+   * commit with `pullForCommit` and `closingIssues`.
+   */
+  originsForCommits?(
+    shas: readonly string[],
+  ): Promise<ReadonlyMap<string, { readonly pr: number | null; readonly issues: number[] }>>;
 }
 
 export interface OriginDeps {
@@ -37,11 +46,20 @@ export async function resolveOrigins(
   if (deps.github === null && ids.length > 0) {
     deps.warn('no GITHUB_TOKEN or GH_TOKEN: the notes will have no PR links');
   }
+  const commits = new Map(ids.map((id) => [id, deps.addingCommit(id)] as const));
+  const batched = await batchLookup(
+    [...new Set([...commits.values()].filter((sha): sha is string => sha !== null))],
+    deps,
+  );
   for (const id of ids) {
-    const commit = deps.addingCommit(id);
+    const commit = commits.get(id) ?? null;
     let pr: number | null = null;
     let issues: number[] = [];
-    if (commit !== null && deps.github !== null) {
+    const found = commit === null ? undefined : batched?.get(commit);
+    if (found !== undefined) {
+      pr = found.pr;
+      issues = found.issues;
+    } else if (commit !== null && deps.github !== null) {
       try {
         pr = await deps.github.pullForCommit(commit);
         issues = pr === null ? [] : await deps.github.closingIssues(pr);
@@ -56,4 +74,25 @@ export async function resolveOrigins(
     origins[id] = { pr, issues, commit };
   }
   return origins;
+}
+
+/**
+ * One batched lookup of every commit, or null when there is no batch API, no
+ * commit or the batch failed (then each commit is asked on its own, so a
+ * failing batch costs speed, not links).
+ */
+async function batchLookup(
+  shas: readonly string[],
+  deps: OriginDeps,
+): Promise<ReadonlyMap<string, { readonly pr: number | null; readonly issues: number[] }> | null> {
+  const github = deps.github;
+  if (github?.originsForCommits === undefined || shas.length === 0) return null;
+  try {
+    return await github.originsForCommits(shas);
+  } catch (error) {
+    deps.warn(
+      `could not look up the PRs in one batch, asking one commit at a time: ${error instanceof Error ? error.message : String(error)}`,
+    );
+    return null;
+  }
 }
