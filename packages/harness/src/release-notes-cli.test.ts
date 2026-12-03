@@ -498,6 +498,34 @@ describe('check, changelog and backfill', () => {
     expect(noToken.err[0]).toContain('backfill needs the GitHub API');
   }, 60_000);
 
+  test('backfill finds a Version Packages commit that history simplification hides (noctcore/harness#52)', async () => {
+    const root = repo({ shape: 'independent', packages: { cli: '@acme/cli' } });
+    // The release happens on a side branch; main moves on and merges it. The merge is
+    // identical to its first parent for `.changeset/*.md`, so a plain `git log` skips the side.
+    git(root, 'checkout', '-q', '-b', 'release');
+    write(root, '.changeset/one.md', "---\n'@acme/cli': minor\n---\n\nAdd a lexer.\n");
+    commit(root, 'feat(cli): lexer');
+    expect(await runReleaseNotesCli(['version'], harness(root).io)).toBe(0);
+    const versionCommit = commit(root, 'Version Packages');
+    git(root, 'checkout', '-q', 'main');
+    write(root, 'README.md', 'unrelated\n');
+    commit(root, 'docs(repo): readme');
+    git(root, 'merge', '-q', '--no-ff', '-m', 'Merge branch release', 'release');
+    expect(
+      git(root, 'log', '--diff-filter=D', '--format=%H', '--', '.changeset/*.md'),
+    ).not.toContain(versionCommit);
+    rmSync(path.join(root, 'changelog'), { recursive: true });
+
+    const filled = harness(root);
+    expect(await runReleaseNotesCli(['backfill'], filled.io)).toBe(0);
+    const data = JSON.parse(read(root, 'changelog/releases.json')) as {
+      runs: { packages: { name: string; version: string }[]; entries: { summary: string }[] }[];
+    };
+    expect(data.runs).toHaveLength(1);
+    expect(data.runs[0]?.packages).toEqual([{ name: '@acme/cli', version: '0.2.0' }]);
+    expect(data.runs[0]?.entries[0]?.summary).toBe('Add a lexer.');
+  }, 60_000);
+
   test('fixed backfill honours --from', async () => {
     const root = repo({ shape: 'fixed', packages: { core: '@acme/core' } });
     for (const [file, bump] of [

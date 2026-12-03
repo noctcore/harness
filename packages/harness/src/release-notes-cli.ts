@@ -449,9 +449,22 @@ function check(context: Context): void {
   io.stdout(`changesets ok: ${pending.length} pending`);
 }
 
-/** The Version Packages commits that consumed changesets, oldest first. */
+/**
+ * The Version Packages commits that consumed changesets, oldest first.
+ * `--full-history` keeps the commits that history simplification would hide
+ * when a release sits on a branch that was merged back.
+ */
 function versionCommits(root: string): string[] {
-  return (git(root, ['log', '--diff-filter=D', '--format=%H %s', '--', '.changeset/*.md']) ?? '')
+  return (
+    git(root, [
+      'log',
+      '--full-history',
+      '--diff-filter=D',
+      '--format=%H %s',
+      '--',
+      '.changeset/*.md',
+    ]) ?? ''
+  )
     .split('\n')
     .filter((line) => /^[0-9a-f]+ Version Packages(?: \(#\d+\))?$/u.test(line))
     .map((line) => line.split(' ')[0] ?? '')

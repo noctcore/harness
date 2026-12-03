@@ -1,0 +1,64 @@
+{
+  "data": {
+    "repository": {
+      "c0": {
+        "associatedPullRequests": {
+          "nodes": [
+            {
+              "number": 45,
+              "mergedAt": "2026-12-02T09:32:44Z",
+              "closingIssuesReferences": {
+                "nodes": [
+                  {
+                    "number": 28
+                  },
+                  {
+                    "number": 29
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      },
+      "c1": {
+        "associatedPullRequests": {
+          "nodes": [
+            {
+              "number": 44,
+              "mergedAt": "2026-12-02T09:41:56Z",
+              "closingIssuesReferences": {
+                "nodes": [
+                  {
+                    "number": 35
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      },
+      "c2": {
+        "associatedPullRequests": {
+          "nodes": [
+            {
+              "number": 43,
+              "mergedAt": "2026-12-02T09:25:31Z",
+              "closingIssuesReferences": {
+                "nodes": [
+                  {
+                    "number": 31
+                  },
+                  {
+                    "number": 32
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      },
+      "c3": null
+    }
+  }
+}
