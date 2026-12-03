@@ -5,7 +5,7 @@ import path from 'node:path';
 import { afterAll, describe, expect, test } from 'bun:test';
 
 import { parseReleaseData } from './data.js';
-import { capitalise, escapeHtml, renderInline } from './markdown.js';
+import { capitalise, escapeHtml, escapeText, renderInline } from './markdown.js';
 import {
   buildChangelogView,
   changelogVersions,
@@ -179,7 +179,22 @@ describe('the build check', () => {
 
 describe('renderInline', () => {
   const cases: [string, string][] = [
-    ['plain & <b>raw</b> "text"', 'plain &amp; &lt;b&gt;raw&lt;/b&gt; &quot;text&quot;'],
+    ['plain & <b>raw</b> "text"', 'plain &amp; &lt;b&gt;raw&lt;/b&gt; "text"'],
+    ['use `say "hi"` now', 'use <code>say "hi"</code> now'],
+    [
+      'see https://noctcore.github.io/jobs/.',
+      'see <a href="https://noctcore.github.io/jobs/">https://noctcore.github.io/jobs/</a>.',
+    ],
+    [
+      'a https://a.dev/x?a=1&b=2, and (https://a.dev/p) ok',
+      'a <a href="https://a.dev/x?a=1&amp;b=2">https://a.dev/x?a=1&amp;b=2</a>, and (<a href="https://a.dev/p">https://a.dev/p</a>) ok',
+    ],
+    [
+      'https://a.dev/wiki/A_(b). www.example.com/x!',
+      '<a href="https://a.dev/wiki/A_(b)">https://a.dev/wiki/A_(b)</a>. <a href="http://www.example.com/x">www.example.com/x</a>!',
+    ],
+    ['[https://x.dev](https://x.dev)', '<a href="https://x.dev">https://x.dev</a>'],
+    ['`https://x.dev` and xhttps://y.dev', '<code>https://x.dev</code> and xhttps://y.dev'],
     ['use `a < b` here', 'use <code>a &lt; b</code> here'],
     ['``code with ` inside``', '<code>code with ` inside</code>'],
     ['` padded `', '<code>padded</code>'],
@@ -217,6 +232,7 @@ describe('renderInline', () => {
     expect(capitalise('the hooks')).toBe('The hooks');
     expect(capitalise('`code` first')).toBe('`code` first');
     expect(escapeHtml('<a href="x">&')).toBe('&lt;a href=&quot;x&quot;&gt;&amp;');
+    expect(escapeText('<a href="x">&')).toBe('&lt;a href="x"&gt;&amp;');
   });
 });
 

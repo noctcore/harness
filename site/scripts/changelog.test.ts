@@ -154,6 +154,21 @@ describe('Markdown rendering', () => {
     expect(summaries.length).toBeGreaterThan(90);
     for (const summary of summaries) expect(renderInlineShared(summary)).toBe(renderInline(summary));
   });
+
+  // The same rule for quotes and bare URLs on the shapes a summary can take.
+  it('agrees with the shared inline renderer on quotes and bare URLs', () => {
+    const summaries = [
+      'say "hi" and `say "hi"`',
+      'see https://noctcore.github.io/jobs/.',
+      'see https://a.dev/x?a=1&b=2, then (https://a.dev/p) and www.example.com/x!',
+      'wiki https://a.dev/wiki/A_(b). and https://a.dev/x; and https://a.dev/y;;',
+      '**https://a.dev/bold** and _https://a.dev/em_ and ~~https://a.dev/del~~',
+      '[https://x.dev](https://x.dev) and [docs](https://x.dev/a_b)',
+      '`https://x.dev` and <https://y.dev> and xhttps://z.dev and a"https://q.dev/a"b',
+      'quoted "https://a.dev/q" and \'https://a.dev/s\'',
+    ];
+    for (const summary of summaries) expect(renderInlineShared(summary)).toBe(renderInline(summary));
+  });
 });
 
 describe('capitalise', () => {
