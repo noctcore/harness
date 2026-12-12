@@ -28,13 +28,17 @@ budget measures changed lines (additions plus deletions) and changed files again
 binary file counts as one file and no lines.
 
 guard flags what turns a red gate green without fixing anything, by detector:
-  focus-or-skip      an added .only( .skip( .todo( xit( xdescribe( xtest( fit( fdescribe( in a test file
+  focus-or-skip      an added .only( .skip( .todo( .skipIf( .runIf( .if( xit( xdescribe( xtest( fit(
+                     fdescribe( in a test file, the ['only'] bracket forms and calls split over lines
   new-suppression    an added suppression in a non-test source file: a TypeScript ignore,
                      expect-error or nocheck directive, an ESLint disable comment, a cast to any,
                      or a coverage-ignore pragma (istanbul, c8, v8, node:coverage)
-  gate-config        any change under a protected path (.noctcore/** and the legacy config dir always)
+  gate-config        any change under a protected path, matched case-insensitively (.noctcore,
+                     .noctcore/** and the legacy config dir always, symlinks included)
   assertion-gutting  a changed test file that removes more assertion lines than it adds, or a
                      deleted test file whose source file still exists at HEAD
+  guard reads files with --text (a NUL byte hides nothing) and its config from the manifest
+  committed at HEAD, never the working tree. A tripwire, not a proof: see the guide's limits.
   A line only moved within a file (removed and added again, identical) is not a finding. A commit
   in the range acknowledges findings with the trailer
     Diff-Guard: <detector-id> <path-glob>: <reason>
@@ -227,19 +231,6 @@ export function runDiffCli(argv: readonly string[], io: DiffIO): number {
   return result.status === 'passed' ? 0 : result.status === 'failed' ? 1 : 2;
 }
 
-function fileReader(io: DiffIO): FileReader {
-  return (
-    io.read ??
-    ((file) => {
-      try {
-        return readFileSync(file, 'utf8');
-      } catch {
-        return null;
-      }
-    })
-  );
-}
-
 function guard(args: DiffArgs, io: DiffIO): number {
   if (args.maxLines !== undefined || args.maxFiles !== undefined) {
     io.stderr('diff: --max-lines and --max-files belong to diff budget, not diff guard');
@@ -249,7 +240,6 @@ function guard(args: DiffArgs, io: DiffIO): number {
   const result = runGuard({
     dir: args.dir,
     base: args.base,
-    read: fileReader(io),
     git: io.git ?? nodeGit,
     warn: io.stderr,
   });
@@ -264,7 +254,15 @@ function measure(
   maxFiles: number | null,
   io: DiffIO,
 ): DiffBudgetResult {
-  const read = fileReader(io);
+  const read: FileReader =
+    io.read ??
+    ((file) => {
+      try {
+        return readFileSync(file, 'utf8');
+      } catch {
+        return null;
+      }
+    });
   const run = io.git ?? nodeGit;
 
   const loaded = loadDiffConfig(args.dir, read);
