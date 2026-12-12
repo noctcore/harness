@@ -140,6 +140,10 @@ port of the in-process Rust runner in `apps/desktop/src-tauri/src/workflow/gaunt
   over injected deps; `node.ts` holds the real ones. Limits, paths and the server configuration are
   the consumer's. Nothing here writes or raises a limit: do not add a tolerance, override or update
   helper (headroom only prints).
+- `src/diff/` (`harness diff budget`, reached from `cli.ts`, no subpath): the git diff reader
+  (`git.ts`, `numstat.ts`, `lines.ts`: every file of `merge-base..HEAD` with its added and removed
+  lines; attributes come from the merge-base tree, git >= 2.40), the budget (`budget.ts`, `glob.ts`),
+  the manifest `diff` key (`config.ts`) and the command (`cli.ts`). Shells out to `git` by argv only; no network.
 - `src/index.ts` — the public type barrel (manifest + result shapes) PLUS the portable lint-meta
   contract (`IMetaRule` / `IMetaCtx` / `IViolation`) + the ratchet helpers a generated rule imports.
 
