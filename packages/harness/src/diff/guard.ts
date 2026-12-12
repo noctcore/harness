@@ -76,13 +76,22 @@ export const DEFAULT_ASSERTIONS = ['expect(', 'expect.', 'assert', 'toThrow', '.
 /*
  * The patterns are regular expressions written so that this file's own source never matches
  * them (a `\s+` or a character class sits inside each marker), so the guard can judge itself.
+ *
+ * The member forms (`.only`, `.skip`, `.todo`, `.skipIf`, `.runIf`, `.if`, the bracket forms
+ * and an alias at the end of a line) are flagged only on a test API: a receiver that starts with
+ * `it`, `test`, `describe`, `suite`, `context` or `bench` (with an `x` or `f` prefix for the
+ * first five), followed by any chain of members and calls, as in `test.concurrent.only` or
+ * `describe.each([[1, 2]]).skip`. `config.if(` or `opts.only,` is plain code, not a test.
  */
+const ARGS = String.raw`\((?:[^()]|\([^()]*\))*\)`;
+const TEST_API = String.raw`(?<![\w$.])(?:[xf]?(?:it|test|describe|suite|context)|bench)(?![\w$])(?:\.[\w$]+(?:\s*${ARGS})?)*?`;
+
 const FOCUS_OR_SKIP: readonly RegExp[] = [
-  /\.(?:only|skip|todo)\s*\(/u,
-  /\.(?:only|skip)\.each\b/u,
-  /\.(?:skipIf|runIf|if)\s*\(/u,
-  /\[\s*(['"`])(?:only|skip|todo)\1\s*\]/u,
-  /\.(?:only|skip|todo)\s*[;,]?\s*$/u,
+  new RegExp(String.raw`${TEST_API}\.(?:only|skip|todo)\s*\(`, 'u'),
+  new RegExp(String.raw`${TEST_API}\.(?:only|skip)\.each\b`, 'u'),
+  new RegExp(String.raw`${TEST_API}\.(?:skipIf|runIf|if)\s*\(`, 'u'),
+  new RegExp(String.raw`${TEST_API}\[\s*(['"` + '`' + String.raw`])(?:only|skip|todo)\1\s*\]`, 'u'),
+  new RegExp(String.raw`${TEST_API}\.(?:only|skip|todo)\s*[;,]?\s*$`, 'u'),
   /(?<![\w$.])(?:xit|xdescribe|xtest|fit|fdescribe)\s*\(/u,
 ];
 
@@ -107,10 +116,19 @@ export interface GuardRules {
   readonly assertions: readonly string[];
 }
 
-/** A matcher over `patterns` that ignores case (globs and paths are both lower-cased). */
+/** `text` in Unicode NFC, lower-cased: the form paths and protected globs are compared in. */
+function folded(text: string): string {
+  return text.normalize('NFC').toLowerCase();
+}
+
+/**
+ * A matcher over `patterns` that ignores case and the Unicode normalization form (a path git
+ * holds as NFD still meets an NFC glob). Only simple case mapping: full Unicode case folding
+ * is a documented limit.
+ */
 function caseInsensitive(patterns: readonly string[]): (path: string) => boolean {
-  const match = compileGlobs(patterns.map((pattern) => pattern.toLowerCase()));
-  return (path) => match(path.toLowerCase());
+  const match = compileGlobs(patterns.map(folded));
+  return (path) => match(folded(path));
 }
 
 /** Compile the rules. Throws when a glob from the manifest cannot be compiled. */
