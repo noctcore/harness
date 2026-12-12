@@ -98,7 +98,7 @@ reviewer. It makes no network call. See [Reviewer verdicts](/harness/guides/verd
 |---|---|
 | `0` | Every check or rule passed, or nothing is configured to enforce. |
 | `1` | A check failed, a rule reported a critical violation or threw, a manifest or registry named with a flag was unusable, a default file exists under both `.noctcore/` and `.nightcore/`, the manifest requires a newer runner, `catalog --check` found the catalog stale, or `precompress` had nothing to write or its `--check` found a problem, or `diff budget` found the diff over budget, or `diff guard` found an unacknowledged finding (a both-manifests conflict is `2` for `diff budget` and `diff guard`, see above). |
-| `2` | A usage error, such as an unknown command, `precompress` without a directory, a `--min-length` that is not a whole number, or a `diff budget` or `diff guard` that is blocked (no budget configured, a bad ref, no merge base). |
+| `2` | A usage error, such as an unknown command, `precompress` without a directory, a `--min-length` that is not a whole number, a `diff budget` that is blocked (no budget configured, a bad ref, no merge base), or a `diff guard` that is blocked (no base ref, a bad ref, no merge base, a git failure). |
 
 Scripts built on `@noctcore/harness/pinned-tools` use their own codes through `exitCodeFor`: `0`
 passed, `1` failed, `2` blocked. See [Pinned tools](/harness/guides/pinned-tools/#routes-and-verdicts).

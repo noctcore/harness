@@ -267,9 +267,9 @@ and reports each of those, by detector:
 
 | Detector | Fires on |
 |---|---|
-| `focus-or-skip` | An added `.only(`, `.skip(`, `.todo(`, `xit(`, `xdescribe(`, `xtest(`, `fit(` or `fdescribe(` in a test file. |
-| `new-suppression` | An added `@ts-ignore`, `@ts-expect-error`, `@ts-nocheck`, `eslint-disable`, `as any` or coverage-ignore pragma (`istanbul`, `c8`, `v8`, `node:coverage`) in a non-test source file. |
-| `gate-config` | Any change under a protected path: `.noctcore/**` (and the legacy config folder) always, plus `diff.guard.protected`. Mode-only changes, binaries, additions and deletions count. |
+| `focus-or-skip` | An added `.only(`, `.skip(`, `.todo(`, `.only.each`, `.skip.each`, `.skipIf(`, `.runIf(`, `.if(`, `xit(`, `xdescribe(`, `xtest(`, `fit(` or `fdescribe(` in a test file, plus the `['only']` bracket forms and a call split over two lines. |
+| `new-suppression` | An added `@ts-ignore`, `@ts-expect-error`, `@ts-nocheck`, `eslint-disable`, `as any`, `<any>` or coverage-ignore pragma (`istanbul`, `c8`, `v8`, `node:coverage`) in a non-test source file. |
+| `gate-config` | Any change under a protected path: `.noctcore` and `.noctcore/**` (and the legacy config folder) always, plus `diff.guard.protected`, matched case-insensitively. Mode-only changes, binaries, symlinks, additions and deletions count. |
 | `assertion-gutting` | A changed test file whose removed lines hold more assertion lines than its added ones, or a deleted test file whose source file still exists at HEAD. |
 
 A line that only moved inside a file (removed and added again with the same text) is not a finding.
@@ -284,8 +284,10 @@ detector or a bad glob is itself a finding (`bad-trailer`). The result is `passe
 `failed` (exit 1, any unacknowledged finding) or `blocked` (exit 2: a bad ref, a git failure, an
 unreadable manifest). `--json` prints `{ status, base, mergeBase, head, findings, reasons }`; every
 finding has `detector`, `file`, `line`, `text`, `message` and `acknowledged`. `diff.guard` lists
-(`protected`, `testFiles`, `sourceFiles`, `assertions`) add to the defaults and cannot remove one.
-It makes no network call. See the
+(`protected`, `testFiles`, `sourceFiles`, `assertions`) add to the defaults and cannot remove one;
+they are read from the manifest committed at HEAD, never the working tree. Files are read with
+`git diff --text`, so a NUL byte cannot hide a file's lines. It is a tripwire for the common
+shortcuts, not a proof: the guide lists what it does not catch. It makes no network call. See the
 [diff guard guide](https://noctcore.github.io/harness/guides/diff-guard/).
 
 ## Web bundle budgets (`@noctcore/harness/web-budget`)
