@@ -32,7 +32,7 @@ runner keeps working when the manifest grows new fields.
 | `checks[].enabled` | boolean | `false` skips the check. Anything else, or absent, runs it. |
 | `checks[].configPath` | string | Informational: the underlying tool's config. The runner does not read it. |
 | `policy` | object | Carried for other tools that read the manifest. The runner does not interpret it. |
-| `diff.budget` | object | Limits for `harness diff budget`, read from the manifest committed at the merge base. See [Diff budget](/harness/guides/diff-budget/). |
+| `diff.budget` | object | Limits for `harness diff budget`, read from the manifest committed at the merge base, else at the tip of the `--base` ref, else at `HEAD` (first adoption). See [Diff budget](/harness/guides/diff-budget/). |
 | `diff.guard` | object | Extra globs for `harness diff guard`, read from the manifest committed at `HEAD`. See [Diff guard](/harness/guides/diff-guard/). |
 | `diff.base` | string | Accepted so older manifests load, never read: both diff commands require `--base <ref>`. |
 

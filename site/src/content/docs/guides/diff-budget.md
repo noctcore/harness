@@ -56,15 +56,23 @@ that axis, but at least one must be set.
 The branch cannot change its own budget. `diff.budget` (the limits and `exclude`) is read from the
 manifest **committed at the merge base**, never from the working tree or the branch's own commits:
 a branch that raises its limits, adds an `exclude`, or edits the manifest without committing is
-still measured against the budget the base branch has. A budget change takes effect for the
+still measured against the budget at its fork point. When that exists it applies as is, even when
+it is older and looser than the base branch's current one: a budget change takes effect for the
 branches that start after it lands on the base branch.
 
-The one exception is first adoption: when the merge base has no `diff.budget` at all, the manifest
-committed at `HEAD` is read instead. The result says which one it used: `budgetSource` is
-`merge-base` or `head` in `--json`, and the text report has a line naming it. A run with
+The budget is read from the first of three committed manifests that has a `diff.budget`:
+
+1. **The merge base** (`budgetSource: "merge-base"`).
+2. **The tip of the `--base` ref** (`"base"`), when the branch forked before the budget landed.
+   The branch cannot edit that commit either.
+3. **`HEAD`** (`"head"`), only when neither has a `diff.budget`: first adoption.
+
+An invalid manifest at the source being read is `blocked`; it is never skipped for the next one.
+`--json` reports the source as `budgetSource`, and the text report has a line naming it. A run with
 `budgetSource: "head"` trusts the branch, so run it together with
 [`harness diff guard`](/harness/guides/diff-guard/), whose `gate-config` detector flags the
-manifest edit. `diff.base` is still accepted so older manifests load, but nothing reads it.
+manifest edit, and once a budget is committed on the base branch have CI reject a `"head"` result.
+`diff.base` is still accepted so older manifests load, but nothing reads it.
 
 `exclude` globs are repo-relative with `/` separators and anchored at the repo root: `*` stays
 inside one path segment, `?` is one character, a `**` segment matches any number of folders
