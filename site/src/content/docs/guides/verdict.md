@@ -21,7 +21,7 @@ ignored, and `VERDICT: merge` or `**VERDICT: MERGE**` is not a verdict. A line i
 must end its output with the token line. Output without a verdict
 line is an error: it exits 1 and writes nothing, it never defaults to a pass.
 
-It writes `<dir>/<branch>/<reviewer>.json`, replacing the reviewer's earlier record for that branch:
+It writes `<dir>/<branch-segment>/<reviewer>.json`, replacing the reviewer's earlier record for that branch:
 
 ```json
 {
@@ -39,8 +39,10 @@ It writes `<dir>/<branch>/<reviewer>.json`, replacing the reviewer's earlier rec
 
 The reviewer must be a plain name (letters, digits, dot, dash, underscore, at most 64 characters,
 starting with a letter or digit); anything else, such as `../x` or a path, exits 2. The branch name
-is turned into one safe directory name (a name that had to change gets a short hash, so `feat/x` and
-`feat-x` stay apart), so no branch name can write outside `<dir>`. The record is written to a
+is turned into one safe directory name: its unsafe characters become `-`, it is lower-cased, and a
+12 digit hash of the exact name is always appended (`feat/x` becomes `feat-x-<hash>`). Two different
+branch names never share a folder, not even `feat/x` and `feat-x-<hash>`, or two names that differ
+only by case on a case-insensitive file system, and no branch name can write outside `<dir>`. The record is written to a
 temporary file in the same directory and renamed, so a crash leaves no half file.
 
 ## Check
@@ -69,7 +71,8 @@ document with the overall status, the tree, and each reviewer's status and reaso
 
 in `.noctcore/harness.json`. `dir` is relative to the repository root and `--dir` overrides it (a
 relative `--dir` is relative to the current directory). A `dir` from the manifest must resolve inside
-the repository (absolute or `..` paths are reported blocked); a `--dir` flag may point anywhere. Without either, `record` is a usage error
+the repository and be a folder inside it: an absolute path or one with `..` is reported blocked as outside
+the repository, and `"."` (the root itself) is blocked as the repository root; a `--dir` flag may point anywhere. Without either, `record` is a usage error
 and `check` reports every reviewer blocked. `accept` lists the tokens that pass; the default is
 `MERGE` and `PASS`. Note that `--dir` here names the verdict directory, not the repository: use
 `--repo <path>` to fingerprint another directory.

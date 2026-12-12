@@ -45,6 +45,13 @@ optionally followed by `;` or `,` (the `(` on the next line, or an alias such as
 `skip(` or `todo(` at the start of the next. `xit(` and the others need a non-identifier before
 them, so `process.exit(` is not a finding.
 
+The member forms (`.only`, `.skip`, `.todo`, `.skipIf`, `.runIf`, `.if`, the bracket forms and the
+alias that ends a line) are flagged only when the receiver is a test API: `it`, `test`, `describe`,
+`suite`, `context` or `bench` (with an `x` or `f` prefix on the first five), followed by any chain
+such as `test.concurrent.only` or `describe.each([[1, 2]]).skip`. So `config.if(`, `obj['skip']` as
+data and `x = opts.only,` are not findings. A receiver that is a variable holding a test function
+is not recognized.
+
 ### `new-suppression`
 
 An added `@ts-ignore`, `@ts-expect-error`, `@ts-nocheck`, `eslint-disable` (any form, including
@@ -115,6 +122,11 @@ branch could weaken `diff.guard` in its own committed manifest, but the manifest
 is always inside the range and is a `gate-config` finding of its own. The run fails until a
 trailer acknowledges it.
 
+`diff.guard.protected` globs and the changed paths are compared after Unicode normalization to NFC
+(a path git holds decomposed still meets a glob written composed) and after lower-casing. Full
+Unicode case folding is not done: a pair that differs only by a special case mapping (such as `ß`
+and `SS`) is not treated as equal.
+
 ## Acknowledging a finding
 
 Some findings are the task: a test deleted with its feature, a gate change that was asked for. Any
@@ -128,8 +140,18 @@ Diff-Guard: gate-config .noctcore/harness.json: the export check goes with it
 ```
 
 The form is `Diff-Guard: <detector-id> <path-glob>: <reason>`. The glob is the second word, up to
-the last `:` in that word, so it cannot hold a space (match one with `?` or `*`). A trailer
-acknowledges only findings
+the last `:` in that word, so it cannot hold a space (match one with `?` or `*`).
+
+What the reader accepts, exactly: the key `Diff-Guard` (git matches it case-insensitively), a
+colon, then the value. In the value, the detector id (lower case, as listed above), then one or
+more spaces or tabs, then the glob, then the `:` directly after the glob with no space before it,
+then the reason, which may hold colons and spaces and must not be blank. `glob:reason` with no
+space after the colon is fine; `glob : reason` is not (the glob would end at the space and there
+is no colon after it). A value folded over several lines is unfolded first. A trailer with
+nothing after the colon is a `bad-trailer` finding. Only the last paragraph of a commit message
+holds trailers; a `Diff-Guard:` line elsewhere is plain text and is ignored.
+
+A trailer acknowledges only findings
 of **its own detector** whose file **matches its glob**: a `gate-config` trailer never covers a
 `focus-or-skip` finding, and `src/**` never covers `.noctcore/harness.json`. An acknowledged finding
 is still reported, with the commit and the reason, and does not fail the run.
@@ -137,7 +159,7 @@ is still reported, with the commit and the reason, and does not fail the run.
 A trailer that cannot be used is a finding itself, with the detector `bad-trailer`, and nothing can
 acknowledge it:
 
-- it has no reason (`Diff-Guard: gate-config .noctcore/**:`);
+- it has nothing after the colon (a bare `Diff-Guard:`), or no reason (`Diff-Guard: gate-config .noctcore/**:`);
 - its detector is not one of the four ids;
 - its glob cannot be compiled (`src/{a`);
 - it is not in the form above.
@@ -154,6 +176,14 @@ misses, among others:
 - **Aliased focus.** `const f = it.only` or `const f = it.only;` is caught on that line, since it
   ends in `.only`. The call `f('x', ...)` is never a finding. An alias whose `.only` does not end
   its line (`{ f: it.only, g: 1 }`) is not caught, and neither is one imported from another file.
+- **A moved test file.** `git mv` of a test file reads as a delete plus an add (renames are never
+  followed), so it can fire `assertion-gutting`: the deleted file counts as deleted while its
+  source stays, and the added copy is new. Acknowledge it with a `Diff-Guard: assertion-gutting
+  <path-glob>: <reason>` trailer.
+- **Other languages.** `new-suppression` covers the JavaScript and TypeScript family only (the
+  source globs above): a `# noqa`, `# type: ignore` or `//nolint` in Python or Go is not a finding
+  unless a project lists the files in `diff.guard.sourceFiles`, and even then only the patterns
+  above are matched.
 - **Moved suppressions.** A suppression comment removed and added again with the same text in the
   same file is a move, even if it now suppresses a different line. A cast split as `as` and `any` on
   two lines is not matched either.
