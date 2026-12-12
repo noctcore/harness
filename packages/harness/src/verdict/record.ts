@@ -1,6 +1,8 @@
 /**
  * The verdict record and where it lives: `<dir>/<branch-or-head>/<reviewer>.json`,
- * one file per reviewer per branch, replaced by each new `record`. The reviewer
+ * one file per reviewer per branch, replaced by each new `record`. Reviewer names are
+ * case-insensitive: the file is named from the lower-cased name, so `Gate` and `gate` are one
+ * file on every file system. The reviewer
  * and the branch both come from the caller, so both are turned into ONE safe
  * path segment before they touch a path, and the resulting path is checked to
  * sit inside `<dir>` as a last line of defence.
@@ -24,6 +26,11 @@ export interface IVerdictRecord {
 
 /** A reviewer name that is already a safe single segment. */
 const REVIEWER_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/u;
+
+/** Whether two reviewer names are the same reviewer (they differ at most by case). */
+export function sameReviewer(a: string, b: string): boolean {
+  return a.toLowerCase() === b.toLowerCase();
+}
 
 /** Whether `name` can be a reviewer (and so a file name) as is. */
 export function isValidReviewer(name: string): boolean {
@@ -60,7 +67,7 @@ export function recordPath(
       error: `reviewer ${JSON.stringify(reviewer)} is not a plain name (letters, digits, dot, dash and underscore, at most 64, starting with a letter or digit)`,
     };
   }
-  return contained(dir, path.join(segment(branch), `${reviewer}.json`));
+  return contained(dir, path.join(segment(branch), `${reviewer.toLowerCase()}.json`));
 }
 
 /** `rel` under `dir` as an absolute path, or an error when it would leave `dir`. */

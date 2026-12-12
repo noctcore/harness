@@ -27,6 +27,7 @@ export {
   isValidReviewer,
   type IVerdictRecord,
   recordPath,
+  sameReviewer,
   serializeRecord,
   VERDICT_SCHEMA_VERSION,
 } from './verdict/record.js';

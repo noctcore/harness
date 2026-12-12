@@ -124,7 +124,8 @@ commit and a content fingerprint of the tree (every tracked and untracked, not i
 The match is strict: the token is upper case (letters, digits, underscore), trailing spaces are
 ignored, and \`VERDICT: merge\` or \`**VERDICT: MERGE**\` is not a verdict. Code fences and quotes
 are not understood: a reviewer must end its output with the token line. No token is an error
-and nothing is written. The reviewer is a plain name (letters, digits, dot, dash, underscore).
+and nothing is written. The reviewer is a plain name (letters, digits, dot, dash, underscore), case-insensitive: the file is
+named from the lower-cased name.
 
 check looks up each required reviewer's record for the current branch:
   passed   the token is an accepting one AND the record's commit and fingerprint equal the tree

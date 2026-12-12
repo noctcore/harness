@@ -10,7 +10,7 @@
  *   blocked  there is no record, or nowhere to look for one
  */
 import type { ITreeFingerprint } from './fingerprint.js';
-import type { IVerdictRecord } from './record.js';
+import { type IVerdictRecord, sameReviewer } from './record.js';
 
 export type VerdictStatus = 'passed' | 'failed' | 'blocked';
 
@@ -42,7 +42,7 @@ export function judgeReviewer(
     return { reviewer, status: 'failed', reason: `the record is unusable: ${lookup.reason}` };
   }
   const { record } = lookup;
-  if (record.reviewer !== reviewer) {
+  if (!sameReviewer(record.reviewer, reviewer)) {
     return {
       reviewer,
       status: 'failed',

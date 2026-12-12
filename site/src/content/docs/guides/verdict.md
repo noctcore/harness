@@ -38,7 +38,10 @@ It writes `<dir>/<branch-segment>/<reviewer>.json`, replacing the reviewer's ear
 ```
 
 The reviewer must be a plain name (letters, digits, dot, dash, underscore, at most 64 characters,
-starting with a letter or digit); anything else, such as `../x` or a path, exits 2. The branch name
+starting with a letter or digit); anything else, such as `../x` or a path, exits 2. Reviewer names are
+case-insensitive: the file is named from the lower-cased name (`gate.json` for `Gate` and `gate`), the
+record keeps the name as given, `check --require GATE` accepts a record written as `gate`, and recording
+`Gate` after `gate` on the same branch replaces it on every file system. The branch name
 is turned into one safe directory name: its unsafe characters become `-`, it is lower-cased, and a
 12 digit hash of the exact name is always appended (`feat/x` becomes `feat-x-<hash>`). Two different
 branch names never share a folder, not even `feat/x` and `feat-x-<hash>`, or two names that differ
