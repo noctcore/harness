@@ -32,13 +32,20 @@ describe('runCli diff', () => {
     expect(await runCli(['diff'], none.io)).toBe(2);
     expect(none.err.join('\n')).toContain('a subcommand is required');
     const unknown = io();
-    expect(await runCli(['diff', 'guard'], unknown.io)).toBe(2);
-    expect(unknown.err.join('\n')).toContain('unknown subcommand guard');
+    expect(await runCli(['diff', 'nope'], unknown.io)).toBe(2);
+    expect(unknown.err.join('\n')).toContain('unknown subcommand nope');
   });
 
-  test('the top-level help lists diff budget', async () => {
+  test('diff guard is a subcommand, with its help', async () => {
+    const h = io();
+    expect(await runCli(['diff', 'guard', '--help'], h.io)).toBe(0);
+    expect(h.out.join('\n')).toContain('harness diff guard');
+  });
+
+  test('the top-level help lists diff budget and diff guard', async () => {
     const h = io();
     expect(await runCli(['--help'], h.io)).toBe(0);
     expect(h.out.join('\n')).toContain('harness diff budget');
+    expect(h.out.join('\n')).toContain('harness diff guard');
   });
 });

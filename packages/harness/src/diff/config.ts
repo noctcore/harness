@@ -7,11 +7,28 @@ export interface DiffBudgetConfig {
   readonly exclude?: readonly string[];
 }
 
+/**
+ * The `diff.guard` key of the manifest. Every list ADDS to the guard's defaults; none can
+ * remove one, so a branch cannot narrow the guard by editing its own manifest (and that
+ * edit is a `gate-config` finding anyway, since the manifest is under a protected path).
+ */
+export interface DiffGuardConfig {
+  /** More protected path globs; any change under one is a `gate-config` finding. */
+  readonly protected?: readonly string[];
+  /** More test-file globs (where `focus-or-skip` and `assertion-gutting` look). */
+  readonly testFiles?: readonly string[];
+  /** More source-file globs (where `new-suppression` looks, outside test files). */
+  readonly sourceFiles?: readonly string[];
+  /** More assertion markers, matched as text in a line (for `assertion-gutting`). */
+  readonly assertions?: readonly string[];
+}
+
 /** The `diff` key of `.noctcore/harness.json`. */
 export interface DiffConfig {
   /** The base ref a diff command uses when `--base` is not given. */
   readonly base?: string;
   readonly budget?: DiffBudgetConfig;
+  readonly guard?: DiffGuardConfig;
 }
 
 /** The manifest's diff settings, or why they cannot be read (always a `blocked` run). */
@@ -21,6 +38,30 @@ export type DiffConfigOutcome =
 
 function isCount(value: unknown): value is number {
   return typeof value === 'number' && Number.isInteger(value) && value >= 0;
+}
+
+function isStringList(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every((entry) => typeof entry === 'string' && entry !== '');
+}
+
+const GUARD_LISTS = ['protected', 'testFiles', 'sourceFiles', 'assertions'] as const;
+
+/** Validate `diff.guard`: an object whose known keys are lists of non-empty strings. */
+function parseGuard(guard: unknown): DiffGuardConfig | string {
+  if (typeof guard !== 'object' || guard === null || Array.isArray(guard)) {
+    return 'the manifest key "diff.guard" is not an object';
+  }
+  const raw = guard as Record<string, unknown>;
+  const parsed: Record<string, readonly string[]> = {};
+  for (const key of GUARD_LISTS) {
+    const value = raw[key];
+    if (value === undefined) continue;
+    if (!isStringList(value)) {
+      return `the manifest key "diff.guard.${key}" is not a list of non-empty strings`;
+    }
+    parsed[key] = value;
+  }
+  return parsed;
 }
 
 /** Validate a parsed `diff` value. Anything off is a reason, never a silent default. */
@@ -65,11 +106,18 @@ function parseDiff(diff: unknown): DiffConfigOutcome {
       ...(b.exclude === undefined ? {} : { exclude: b.exclude as string[] }),
     };
   }
+  let guard: DiffGuardConfig | undefined;
+  if (raw.guard !== undefined) {
+    const parsed = parseGuard(raw.guard);
+    if (typeof parsed === 'string') return { kind: 'invalid', reason: parsed };
+    guard = parsed;
+  }
   return {
     kind: 'ok',
     config: {
       ...(base === undefined ? {} : { base }),
       ...(budget === undefined ? {} : { budget }),
+      ...(guard === undefined ? {} : { guard }),
     },
   };
 }

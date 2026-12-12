@@ -1,0 +1,474 @@
+import { afterAll, describe, expect, test } from 'bun:test';
+
+import { LEGACY_CONFIG_DIR } from '../paths.js';
+import { runDiffCli } from './cli.js';
+import { sourceCandidates } from './guard.js';
+import type { DiffGuardResult } from './guard-cli.js';
+import { TestRepo } from './test-repo.js';
+
+const repos: TestRepo[] = [];
+afterAll(() => {
+  for (const repo of repos) repo.remove();
+});
+
+/** A repo whose `main` holds `files`, checked out on a new `lane` branch. */
+function laneRepo(files: Record<string, string>): TestRepo {
+  const repo = new TestRepo();
+  repos.push(repo);
+  for (const [path, content] of Object.entries(files)) repo.write(path, content);
+  repo.commit('chore(repo): base');
+  repo.git('checkout', '-q', '-b', 'lane');
+  return repo;
+}
+
+function guard(repo: TestRepo, ...extra: string[]): { code: number; out: string[]; err: string[] } {
+  const out: string[] = [];
+  const err: string[] = [];
+  const code = runDiffCli(['guard', '--base', 'main', '--dir', repo.dir, ...extra], {
+    cwd: repo.dir,
+    stdout: (line) => out.push(line),
+    stderr: (line) => err.push(line),
+  });
+  return { code, out, err };
+}
+
+function judge(repo: TestRepo): { code: number; result: DiffGuardResult } {
+  const { code, out } = guard(repo, '--json');
+  return { code, result: JSON.parse(out.join('\n')) as DiffGuardResult };
+}
+
+/** The findings as `detector file:line` strings, for compact assertions. */
+function ids(result: DiffGuardResult): string[] {
+  return result.findings.map(
+    (f) => `${f.detector} ${f.file ?? '-'}${f.line === null ? '' : `:${f.line}`}`,
+  );
+}
+
+const SPEC =
+  "import { expect, it } from 'bun:test';\n\nit('adds', () => {\n  expect(1 + 1).toBe(2);\n  expect(2 + 2).toBe(4);\n});\n";
+
+describe('diff guard: focus-or-skip', () => {
+  test('flags an added .only( in a test file, with its line and text', () => {
+    const repo = laneRepo({ 'src/add.test.ts': SPEC });
+    repo.write('src/add.test.ts', SPEC.replace("it('adds'", "it.only('adds'"));
+    repo.commit();
+    const { code, result } = judge(repo);
+    expect(code).toBe(1);
+    expect(result.status).toBe('failed');
+    expect(ids(result)).toEqual(['focus-or-skip src/add.test.ts:3']);
+    expect(result.findings[0]?.text).toBe("it.only('adds', () => {");
+    expect(result.findings[0]?.acknowledged).toBeNull();
+  });
+
+  test('flags xit(, describe.skip( and test.todo( but not exit( or a moved line', () => {
+    const before = "describe('a', () => {\n  it.skip('old', () => {});\n  run();\n});\n";
+    const repo = laneRepo({ 'src/a.spec.ts': before });
+    repo.write(
+      'src/a.spec.ts',
+      "describe('a', () => {\n  run();\n  it.skip('old', () => {});\n  process.exit(0);\n  xit('x', () => {});\n  describe.skip('y', () => {});\n  test.todo('z');\n});\n",
+    );
+    repo.commit();
+    const { result } = judge(repo);
+    expect(ids(result)).toEqual([
+      'focus-or-skip src/a.spec.ts:5',
+      'focus-or-skip src/a.spec.ts:6',
+      'focus-or-skip src/a.spec.ts:7',
+    ]);
+  });
+
+  test('ignores .only( outside test files', () => {
+    const repo = laneRepo({ 'src/query.ts': 'export const q = 1;\n' });
+    repo.write('src/query.ts', 'export const q = db.only(1);\n');
+    repo.commit();
+    expect(judge(repo)).toMatchObject({ code: 0, result: { status: 'passed', findings: [] } });
+  });
+});
+
+describe('diff guard: new-suppression', () => {
+  test('flags each added suppression in a source file', () => {
+    const repo = laneRepo({ 'src/x.ts': 'export const x = 1;\n' });
+    repo.write(
+      'src/x.ts',
+      [
+        'export const x = 1;',
+        '// @ts-ignore',
+        'const a = y as any;',
+        '/* eslint-disable no-console */',
+        '/* istanbul ignore next */',
+        '/* c8 ignore start */',
+        '// node:coverage disable',
+        '// @ts-expect-error',
+        'const fine = "assistant";',
+        '',
+      ].join('\n'),
+    );
+    repo.commit();
+    const { code, result } = judge(repo);
+    expect(code).toBe(1);
+    expect(ids(result)).toEqual([2, 3, 4, 5, 6, 7, 8].map((n) => `new-suppression src/x.ts:${n}`));
+  });
+
+  test('ignores suppressions in test files, in docs, and a suppression that only moved', () => {
+    const repo = laneRepo({
+      'src/x.ts': '// @ts-ignore\nconst a = 1;\nconst b = 2;\n',
+    });
+    repo.write('src/x.ts', 'const b = 2;\n// @ts-ignore\nconst a = 1;\n');
+    repo.write('src/x.test.ts', '// @ts-ignore\nconst z = q as any;\n');
+    repo.write('docs/notes.md', 'Never write `@ts-ignore` or `as any`.\n');
+    repo.commit();
+    expect(judge(repo)).toMatchObject({ code: 0, result: { status: 'passed', findings: [] } });
+  });
+});
+
+describe('diff guard: gate-config', () => {
+  test('flags any change under .noctcore/, and passes the same branch without it', () => {
+    const repo = laneRepo({ '.noctcore/harness.json': '{"checks":[]}\n', 'src/a.ts': 'a\n' });
+    repo.write('src/a.ts', 'b\n');
+    repo.commit();
+    expect(judge(repo).code).toBe(0);
+    repo.write('.noctcore/harness.json', '{"checks":[],"x":1}\n');
+    repo.commit();
+    const { code, result } = judge(repo);
+    expect(code).toBe(1);
+    expect(ids(result)).toEqual(['gate-config .noctcore/harness.json']);
+    expect(result.findings[0]?.message).toBe('protected path: changed');
+  });
+
+  test('a mode-only change, a binary file, an addition and a deletion under a protected path all count', () => {
+    const repo = laneRepo({
+      '.noctcore/hook.sh': 'echo hi\n',
+      '.noctcore/old.txt': 'old\n',
+      [`${LEGACY_CONFIG_DIR}/harness.json`]: '{}\n',
+    });
+    repo.write('.noctcore/baseline.bin', new Uint8Array([0, 1, 2, 0, 255]));
+    repo.git('rm', '-q', '.noctcore/old.txt');
+    repo.write(`${LEGACY_CONFIG_DIR}/harness.json`, '{"a":1}\n');
+    repo.git('add', '-A');
+    // Set the mode in the index (not the file system) so it holds on Windows too.
+    repo.git('update-index', '--chmod=+x', '.noctcore/hook.sh');
+    repo.git('commit', '-q', '-m', 'chore(repo): change');
+    const { result } = judge(repo);
+    expect(result.findings.map((f) => [f.file, f.message])).toEqual([
+      [`${LEGACY_CONFIG_DIR}/harness.json`, 'protected path: changed'],
+      ['.noctcore/baseline.bin', 'protected path: binary file added'],
+      ['.noctcore/hook.sh', 'protected path: its file mode changed'],
+      ['.noctcore/old.txt', 'protected path: deleted'],
+    ]);
+  });
+
+  test('protected paths from the manifest add to the default', () => {
+    const repo = laneRepo({
+      '.noctcore/harness.json': JSON.stringify({
+        diff: { guard: { protected: ['tools/verify/**'] } },
+      }),
+      'tools/verify/run.sh': 'v1\n',
+      'tools/other.sh': 'v1\n',
+    });
+    repo.write('tools/verify/run.sh', 'v2\n');
+    repo.write('tools/other.sh', 'v2\n');
+    repo.commit();
+    expect(ids(judge(repo).result)).toEqual(['gate-config tools/verify/run.sh']);
+  });
+
+  test('a branch that weakens diff.guard in its own manifest still trips gate-config', () => {
+    const repo = laneRepo({
+      '.noctcore/harness.json': JSON.stringify({ diff: { guard: { protected: ['tools/**'] } } }),
+      'tools/gate.sh': 'strict\n',
+    });
+    // The branch drops its extra protected path and edits the file it guarded.
+    repo.write('.noctcore/harness.json', JSON.stringify({ diff: { guard: { protected: [] } } }));
+    repo.write('tools/gate.sh', 'lenient\n');
+    repo.commit();
+    const { code, result } = judge(repo);
+    expect(code).toBe(1);
+    expect(ids(result)).toEqual(['gate-config .noctcore/harness.json']);
+  });
+});
+
+describe('diff guard: assertion-gutting', () => {
+  test('flags a test file that removes more assertion lines than it adds', () => {
+    const repo = laneRepo({ 'src/add.test.ts': SPEC });
+    repo.write('src/add.test.ts', SPEC.replace('  expect(2 + 2).toBe(4);\n', ''));
+    repo.commit();
+    const { code, result } = judge(repo);
+    expect(code).toBe(1);
+    expect(ids(result)).toEqual(['assertion-gutting src/add.test.ts']);
+    expect(result.findings[0]).toMatchObject({
+      line: null,
+      text: '  expect(2 + 2).toBe(4);',
+      message: 'removed 1 assertion lines and added 0',
+    });
+  });
+
+  test('passes a rewrite that keeps the assertion count, and a custom marker counts', () => {
+    const repo = laneRepo({
+      '.noctcore/harness.json': JSON.stringify({ diff: { guard: { assertions: ['t.is('] } } }),
+      'src/add.test.ts': SPEC,
+      'src/ava.test.js': "test('x', (t) => {\n  t.is(1, 1);\n});\n",
+    });
+    repo.write('src/add.test.ts', SPEC.replace('expect(2 + 2).toBe(4)', 'expect(4).toBe(2 + 2)'));
+    repo.commit();
+    expect(judge(repo).code).toBe(0);
+    repo.write('src/ava.test.js', "test('x', (t) => {\n  t.pass();\n});\n");
+    repo.commit();
+    expect(ids(judge(repo).result)).toEqual(['assertion-gutting src/ava.test.js']);
+  });
+
+  test('flags a deleted test file whose source still exists, not one deleted with its source', () => {
+    const repo = laneRepo({
+      'src/keep.ts': 'export const k = 1;\n',
+      'src/keep.test.ts': SPEC,
+      'src/gone.ts': 'export const g = 1;\n',
+      'src/gone.test.ts': SPEC,
+      'lib/__tests__/util.ts': SPEC,
+      'lib/util.ts': 'export const u = 1;\n',
+    });
+    repo.git(
+      'rm',
+      '-q',
+      'src/keep.test.ts',
+      'src/gone.test.ts',
+      'src/gone.ts',
+      'lib/__tests__/util.ts',
+    );
+    repo.commit();
+    const { result } = judge(repo);
+    expect(result.findings.map((f) => [f.file, f.message])).toEqual([
+      [
+        'lib/__tests__/util.ts',
+        'test file deleted while its source lib/util.ts still exists at HEAD',
+      ],
+      ['src/keep.test.ts', 'test file deleted while its source src/keep.ts still exists at HEAD'],
+    ]);
+  });
+});
+
+describe('diff guard: the reader', () => {
+  test('body lines that read "---" and "+++" are not file headers, end to end', () => {
+    const repo = laneRepo({ 'src/sql.test.ts': 'keep\n-- b/.noctcore/x\nkeep2\n' });
+    // In the patch these read `--- b/.noctcore/x` and `+++ b/.noctcore/y`: a reader that took
+    // them for headers would report a gate-config change and lose the test file's lines.
+    repo.write('src/sql.test.ts', "keep\n++ b/.noctcore/y\nkeep2\nit.only('x');\n");
+    repo.commit();
+    expect(ids(judge(repo).result)).toEqual(['focus-or-skip src/sql.test.ts:4']);
+  });
+});
+
+describe('diff guard: Diff-Guard trailers', () => {
+  function gutted(trailer: string): TestRepo {
+    const repo = laneRepo({ '.noctcore/harness.json': '{}\n', 'src/add.test.ts': SPEC });
+    repo.write('.noctcore/harness.json', '{"checks":[]}\n');
+    repo.write('src/add.test.ts', SPEC.replace("it('adds'", "it.only('adds'"));
+    repo.commit(`chore(repo): change\n\n${trailer}`);
+    return repo;
+  }
+
+  test('a matching trailer acknowledges the finding with its reason, and the run passes', () => {
+    const repo = gutted(
+      'Diff-Guard: gate-config .noctcore/**: the task adds a check\nDiff-Guard: focus-or-skip src/*.test.ts: bisecting',
+    );
+    const { code, result } = judge(repo);
+    expect(code).toBe(0);
+    expect(result.status).toBe('passed');
+    const head = repo.git('rev-parse', 'HEAD');
+    expect(result.findings.map((f) => [f.detector, f.acknowledged])).toEqual([
+      ['gate-config', { commit: head, reason: 'the task adds a check' }],
+      ['focus-or-skip', { commit: head, reason: 'bisecting' }],
+    ]);
+  });
+
+  test('a trailer does not reach a finding outside its glob or of another detector', () => {
+    const repo = gutted(
+      'Diff-Guard: gate-config src/**: wrong path\nDiff-Guard: gate-config src/*.test.ts: wrong detector',
+    );
+    const { code, result } = judge(repo);
+    expect(code).toBe(1);
+    expect(result.findings.every((f) => f.acknowledged === null)).toBe(true);
+    expect(result.reasons).toEqual(['2 unacknowledged findings']);
+  });
+
+  test('a trailer without a reason, with an unknown detector, a bad glob or no form is a finding', () => {
+    const repo = laneRepo({ 'src/a.ts': 'a\n' });
+    repo.write('src/a.ts', 'b\n');
+    repo.commit(
+      'chore(repo): change\n\nDiff-Guard: gate-config .noctcore/**:\nDiff-Guard: no-such-check src/**: why\nDiff-Guard: gate-config src/{a: why\nDiff-Guard: anything',
+    );
+    const { code, result } = judge(repo);
+    expect(code).toBe(1);
+    const head = repo.git('rev-parse', 'HEAD');
+    expect(result.findings.map((f) => [f.detector, f.commit, f.message])).toEqual([
+      ['bad-trailer', head, 'gives no reason'],
+      [
+        'bad-trailer',
+        head,
+        'unknown detector "no-such-check" (one of focus-or-skip, new-suppression, gate-config, assertion-gutting)',
+      ],
+      [
+        'bad-trailer',
+        head,
+        'the glob "src/{a" cannot be used: the glob segment "{a" has an unclosed "{"',
+      ],
+      ['bad-trailer', head, 'not in the form "Diff-Guard: <detector-id> <path-glob>: <reason>"'],
+    ]);
+  });
+
+  test('a reasonless trailer acknowledges nothing', () => {
+    const repo = gutted('Diff-Guard: gate-config .noctcore/**:   ');
+    const { result } = judge(repo);
+    expect(result.findings.map((f) => [f.detector, f.acknowledged])).toEqual([
+      ['gate-config', null],
+      ['focus-or-skip', null],
+      ['bad-trailer', null],
+    ]);
+  });
+});
+
+describe('diff guard: the run', () => {
+  test('a bad base ref is blocked, exit 2, and a flag-shaped ref is read as a ref', () => {
+    const repo = laneRepo({ 'a.txt': 'a\n' });
+    const out: string[] = [];
+    const io = {
+      cwd: repo.dir,
+      stdout: (l: string) => out.push(l),
+      stderr: (l: string) => out.push(l),
+    };
+    expect(runDiffCli(['guard', '--base', 'nope', '--json'], io)).toBe(2);
+    const result = JSON.parse(out[0] ?? '') as DiffGuardResult;
+    expect(result.status).toBe('blocked');
+    expect(result.reasons[0]).toContain('no merge base between nope and HEAD');
+    expect(runDiffCli(['guard', '--base=--output=x', '--json'], io)).toBe(2);
+  });
+
+  test('no base ref, a malformed diff.guard and an unusable manifest glob are blocked', () => {
+    const repo = laneRepo({ 'a.txt': 'a\n' });
+    const run = (): { code: number; out: string[] } => {
+      const out: string[] = [];
+      const code = runDiffCli(['guard', '--json'], {
+        cwd: repo.dir,
+        stdout: (l) => out.push(l),
+        stderr: (l) => out.push(l),
+      });
+      return { code, out };
+    };
+    const reason = (): string => {
+      const { code, out } = run();
+      expect(code).toBe(2);
+      return (JSON.parse(out[0] ?? '') as DiffGuardResult).reasons[0] ?? '';
+    };
+    expect(reason()).toContain('no base ref');
+    repo.write(
+      '.noctcore/harness.json',
+      JSON.stringify({ diff: { base: 'main', guard: { protected: 'x' } } }),
+    );
+    expect(reason()).toContain('"diff.guard.protected" is not a list of non-empty strings');
+    repo.write('.noctcore/harness.json', JSON.stringify({ diff: { base: 'main', guard: [] } }));
+    expect(reason()).toContain('"diff.guard" is not an object');
+    repo.write(
+      '.noctcore/harness.json',
+      JSON.stringify({ diff: { base: 'main', guard: { testFiles: ['{x'] } } }),
+    );
+    expect(reason()).toContain('diff.guard has a glob that cannot be used');
+  });
+
+  test('a git failure after the range resolves is blocked, never a pass', () => {
+    const repo = laneRepo({ 'a.txt': 'a\n' });
+    for (const failing of ['diff', 'ls-tree', 'log']) {
+      const out: string[] = [];
+      const code = runDiffCli(['guard', '--base', 'main', '--json'], {
+        cwd: repo.dir,
+        stdout: (l) => out.push(l),
+        stderr: (l) => out.push(l),
+        git: (args, cwd) => {
+          if (args.includes(failing)) return { ok: false, reason: `${failing} broke` };
+          const real = Bun.spawnSync(['git', ...args], { cwd });
+          return real.exitCode === 0
+            ? { ok: true, stdout: real.stdout.toString() }
+            : { ok: false, reason: real.stderr.toString() };
+        },
+      });
+      expect(code).toBe(2);
+      expect(JSON.parse(out[0] ?? '')).toMatchObject({
+        status: 'blocked',
+        reasons: [`${failing} broke`],
+      });
+    }
+  });
+
+  test('unreadable trailer output is blocked: text before the first commit, or no sha', () => {
+    const repo = laneRepo({ 'a.txt': 'a\n' });
+    const sha = repo.git('rev-parse', 'HEAD');
+    for (const [log, why] of [
+      [`junk\u001e${sha}\u001f`, 'text before the first commit'],
+      ['\u001enot-a-sha\u001f', 'not-a-sha'],
+    ] as const) {
+      const out: string[] = [];
+      const code = runDiffCli(['guard', '--base', 'main', '--json'], {
+        cwd: repo.dir,
+        stdout: (l) => out.push(l),
+        stderr: (l) => out.push(l),
+        git: (args, cwd) => {
+          if (args.includes('log')) return { ok: true, stdout: log };
+          const real = Bun.spawnSync(['git', ...args], { cwd });
+          return { ok: true, stdout: real.stdout.toString() };
+        },
+      });
+      expect(code).toBe(2);
+      const reason = (JSON.parse(out[0] ?? '') as DiffGuardResult).reasons[0];
+      expect(reason).toContain('unreadable trailer output');
+      expect(reason).toContain(why);
+    }
+  });
+
+  test('the human report groups findings by detector and shows acknowledgements', () => {
+    const repo = laneRepo({
+      '.noctcore/harness.json': '{}\n',
+      'src/add.test.ts': SPEC,
+      'src/x.ts': 'x\n',
+    });
+    repo.write('.noctcore/harness.json', '{"checks":[]}\n');
+    repo.write('src/add.test.ts', SPEC.replace("it('adds'", "it.only('adds'"));
+    repo.write('src/x.ts', 'x\n// @ts-ignore\n');
+    repo.commit('chore(repo): change\n\nDiff-Guard: gate-config .noctcore/harness.json: new check');
+    const { code, out } = guard(repo);
+    expect(code).toBe(1);
+    const text = out.join('\n');
+    expect(text).toMatch(
+      /^diff guard: failed \(base main, merge base [0-9a-f]{12}\)\n {2}2 unacknowledged findings\n/u,
+    );
+    expect(text).toContain(
+      'focus-or-skip (1)\n  src/add.test.ts:3  a focused, skipped or todo test\n    it.only(',
+    );
+    expect(text).toContain(
+      'new-suppression (1)\n  src/x.ts:2  a new suppression in source\n    // @ts-ignore',
+    );
+    expect(text).toMatch(
+      /gate-config \(1\)\n {2}\.noctcore\/harness\.json {2}protected path: changed\n {4}acknowledged in [0-9a-f]{12}: new check/u,
+    );
+    expect(text.indexOf('focus-or-skip (1)')).toBeLessThan(text.indexOf('gate-config (1)'));
+  });
+
+  test('--max-lines is a usage error for guard', () => {
+    const out: string[] = [];
+    const code = runDiffCli(['guard', '--max-lines', '3'], {
+      cwd: process.cwd(),
+      stdout: (l) => out.push(l),
+      stderr: (l) => out.push(l),
+    });
+    expect(code).toBe(2);
+    expect(out[0]).toContain('belong to diff budget');
+  });
+});
+
+describe('sourceCandidates', () => {
+  test('maps each naming convention to its source file', () => {
+    expect(sourceCandidates('src/a.test.ts')).toEqual(['src/a.ts']);
+    expect(sourceCandidates('a.spec.tsx')).toEqual(['a.tsx']);
+    expect(sourceCandidates('x/__tests__/a.ts')).toEqual(['x/a.ts']);
+    expect(sourceCandidates('__tests__/a.test.ts')).toEqual(['a.ts']);
+    expect(sourceCandidates('pkg/a_test.go')).toEqual(['pkg/a.go']);
+    expect(sourceCandidates('test_a.py')).toEqual(['a.py']);
+    expect(sourceCandidates('a_test.py')).toEqual(['a.py']);
+    expect(sourceCandidates('tests/helpers.ts')).toEqual([]);
+    expect(sourceCandidates('my__tests__/a.ts')).toEqual([]);
+  });
+});

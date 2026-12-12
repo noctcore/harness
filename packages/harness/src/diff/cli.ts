@@ -5,6 +5,7 @@ import type { FileReader } from '../manifest.js';
 import { type BudgetEvaluation, type BudgetLimits, evaluateBudget } from './budget.js';
 import { loadDiffConfig } from './config.js';
 import { type DiffRange, type GitRunner, nodeGit, readNumstatOutput, resolveRange } from './git.js';
+import { renderGuard, runGuard } from './guard-cli.js';
 import { parseNumstat } from './numstat.js';
 
 /** The side effects of `harness diff`, real or faked in tests. */
@@ -18,26 +19,46 @@ export interface DiffIO {
 
 export const DIFF_USAGE = `Usage:
   harness diff budget [--base <ref>] [--max-lines <n>] [--max-files <n>] [--json] [--dir <path>]
+  harness diff guard [--base <ref>] [--json] [--dir <path>]
 
-Measures the branch (merge-base of <ref> and HEAD, up to HEAD) against a diff budget: changed
-lines (additions plus deletions) and changed files, with renames read as a delete plus an add
-and a binary file counted as one file and no lines.
+Both read the branch as the merge-base of <ref> and HEAD, up to HEAD, with renames read as a
+delete plus an add.
+
+budget measures changed lines (additions plus deletions) and changed files against a limit; a
+binary file counts as one file and no lines.
+
+guard flags what turns a red gate green without fixing anything, by detector:
+  focus-or-skip      an added .only( .skip( .todo( xit( xdescribe( xtest( fit( fdescribe( in a test file
+  new-suppression    an added suppression in a non-test source file: a TypeScript ignore,
+                     expect-error or nocheck directive, an ESLint disable comment, a cast to any,
+                     or a coverage-ignore pragma (istanbul, c8, v8, node:coverage)
+  gate-config        any change under a protected path (.noctcore/** and the legacy config dir always)
+  assertion-gutting  a changed test file that removes more assertion lines than it adds, or a
+                     deleted test file whose source file still exists at HEAD
+  A line only moved within a file (removed and added again, identical) is not a finding. A commit
+  in the range acknowledges findings with the trailer
+    Diff-Guard: <detector-id> <path-glob>: <reason>
+  (only that detector, only paths the glob matches); a trailer without a reason, with an unknown
+  detector or a bad glob is itself a finding (bad-trailer).
 
 Options:
   --base <ref>      The branch to measure against (default: diff.base in the manifest)
-  --max-lines <n>   Limit on changed lines (overrides diff.budget.maxChangedLines)
-  --max-files <n>   Limit on changed files (overrides diff.budget.maxChangedFiles)
-  --json            Print the machine-readable result instead of the table
+  --max-lines <n>   budget: limit on changed lines (overrides diff.budget.maxChangedLines)
+  --max-files <n>   budget: limit on changed files (overrides diff.budget.maxChangedFiles)
+  --json            Print the machine-readable result instead of the report
   --dir <path>      The repository root (default: the current directory)
   --help            Print this help and exit
 
 The manifest (.noctcore/harness.json) key:
   "diff": { "base": "origin/main",
-            "budget": { "maxChangedLines": 800, "maxChangedFiles": 40, "exclude": ["pnpm-lock.yaml"] } }
-  exclude globs are repo-relative; excluded files are listed, not counted.
+            "budget": { "maxChangedLines": 800, "maxChangedFiles": 40, "exclude": ["pnpm-lock.yaml"] },
+            "guard": { "protected": ["eslint.config.*"], "testFiles": [], "sourceFiles": [], "assertions": [] } }
+  Globs are repo-relative; excluded files are listed, not counted. Every guard list adds to the
+  defaults and cannot remove one.
 
-Exit codes: 0 within budget (equal to a limit passes), 1 over budget, 2 blocked: no budget
-configured, no base ref, a bad ref or no merge base, a git older than 2.40, an unreadable manifest (including
+Exit codes: 0 passed (within budget, equal to a limit passes; no unacknowledged finding), 1 failed
+(over budget; an unacknowledged finding), 2 blocked: no budget configured, no base ref, a bad ref
+or no merge base, a git older than 2.40, an unreadable manifest (including
 both .noctcore/ and .nightcore/ ones, or a newer schemaVersion), or a usage error. --manifest is not
 accepted: the default manifest is always read.`;
 
@@ -189,6 +210,7 @@ export function runDiffCli(argv: readonly string[], io: DiffIO): number {
     return 2;
   };
   if (args.problems.length > 0) return usage(args.problems.join('; '));
+  if (args.sub === 'guard') return guard(args, io);
   if (args.sub !== 'budget') {
     return usage(
       args.sub === undefined ? 'a subcommand is required' : `unknown subcommand ${args.sub}`,
@@ -205,13 +227,8 @@ export function runDiffCli(argv: readonly string[], io: DiffIO): number {
   return result.status === 'passed' ? 0 : result.status === 'failed' ? 1 : 2;
 }
 
-function measure(
-  args: DiffArgs,
-  maxLines: number | null,
-  maxFiles: number | null,
-  io: DiffIO,
-): DiffBudgetResult {
-  const read: FileReader =
+function fileReader(io: DiffIO): FileReader {
+  return (
     io.read ??
     ((file) => {
       try {
@@ -219,7 +236,35 @@ function measure(
       } catch {
         return null;
       }
-    });
+    })
+  );
+}
+
+function guard(args: DiffArgs, io: DiffIO): number {
+  if (args.maxLines !== undefined || args.maxFiles !== undefined) {
+    io.stderr('diff: --max-lines and --max-files belong to diff budget, not diff guard');
+    io.stderr(DIFF_USAGE);
+    return 2;
+  }
+  const result = runGuard({
+    dir: args.dir,
+    base: args.base,
+    read: fileReader(io),
+    git: io.git ?? nodeGit,
+    warn: io.stderr,
+  });
+  if (args.json) io.stdout(JSON.stringify(result));
+  else for (const line of renderGuard(result)) io.stdout(line);
+  return result.status === 'passed' ? 0 : result.status === 'failed' ? 1 : 2;
+}
+
+function measure(
+  args: DiffArgs,
+  maxLines: number | null,
+  maxFiles: number | null,
+  io: DiffIO,
+): DiffBudgetResult {
+  const read = fileReader(io);
   const run = io.git ?? nodeGit;
 
   const loaded = loadDiffConfig(args.dir, read);

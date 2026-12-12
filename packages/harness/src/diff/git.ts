@@ -139,3 +139,37 @@ export function readUnifiedOutput(
 ): GitOutput {
   return run(diffArgs(range, ['--unified=0']), cwd);
 }
+
+/**
+ * `git log` over `range` in `format`, one record per commit, merges included. The
+ * signature, color and decoration settings of the config are turned off so they cannot add
+ * lines to the output.
+ */
+export function readLogOutput(
+  range: DiffRange,
+  format: string,
+  cwd: string,
+  run: GitRunner = nodeGit,
+): GitOutput {
+  return run(
+    [
+      '-c',
+      'log.showSignature=false',
+      'log',
+      format,
+      '--no-color',
+      '--no-decorate',
+      '--end-of-options',
+      `${range.mergeBase}..${range.head}`,
+    ],
+    cwd,
+  );
+}
+
+/** Every file path in the tree of `range.head`, NUL-separated (`git ls-tree -r -z`). */
+export function readHeadPaths(range: DiffRange, cwd: string, run: GitRunner = nodeGit): GitOutput {
+  return run(
+    ['ls-tree', '-r', '-z', '--name-only', '--full-tree', '--end-of-options', range.head],
+    cwd,
+  );
+}
