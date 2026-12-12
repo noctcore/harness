@@ -4,6 +4,30 @@
 
 Each package has its own version. Each section is one publish run, named by its date, with every package and version it published. The same notes are on the [docs site](https://noctcore.github.io/harness/changelog/) and in the GitHub release of each run.
 
+## 2026-12-12.3
+
+Published `@noctcore/harness` 0.12.0.
+
+### Behaviour changes and actions needed
+
+- `@noctcore/harness`: `harness diff budget` now requires `--base` and reads its budget from the manifest committed at the merge base, so a branch cannot loosen it. ([#74](https://github.com/noctcore/harness/pull/74), [docs](https://noctcore.github.io/harness/guides/diff-budget/))
+
+  **Behaviour change:** without `--base` the run is blocked (exit 2), and `diff.base` is never read (the key still loads). `diff.budget` (limits and `exclude`) comes from the manifest committed at the merge base, never the working tree or the branch's own commits; an older, looser budget at the fork point is used as is. When the merge base has no `diff.budget` (a branch forked before the budget landed), the manifest committed at the tip of the `--base` ref is read; only when that has none either (first adoption) is the manifest committed at HEAD read. The result reports which one as `budgetSource` (`merge-base`, `base` or `head`) and in a line of the text report. An invalid manifest at the source it reads is blocked, never skipped.
+
+  **Action needed:** pass `--base <ref>` on every `harness diff budget` call that relied on `diff.base`, land a budget change on the base branch before the branches it should apply to, and once a budget is committed, have CI reject a result with `budgetSource: "head"`.
+
+### Fixes
+
+- `@noctcore/harness`: Treat verdict reviewer names as case-insensitive so `Gate` and `gate` share one record file on every OS. ([#72](https://github.com/noctcore/harness/pull/72))
+
+  <details><summary>Details</summary>
+
+  The record file is named from the lower-cased reviewer, `check --require` matches the record's reviewer ignoring case, and the record keeps the name as given.
+
+  A record written by 0.11.1 under an upper-case reviewer file name is not found on a case-sensitive file system (Linux); record it again.
+
+  </details>
+
 ## 2026-12-12.2
 
 Published `@noctcore/harness` 0.11.1.
