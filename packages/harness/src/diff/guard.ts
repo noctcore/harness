@@ -41,8 +41,18 @@ export interface GuardFinding {
   readonly commit?: string;
 }
 
-/** Protected by default. The manifest lives under these, so the guard config does too. */
-export const DEFAULT_PROTECTED = [`${CONFIG_DIR}/**`, `${LEGACY_CONFIG_DIR}/**`] as const;
+/**
+ * Protected by default. The manifest lives under these, so the guard config does too. The
+ * folder entry itself is listed too: a branch that adds the folder as a symlink changes the
+ * path `.noctcore`, not anything below it. Protected paths match case-insensitively, so
+ * `.NOCTCORE/` on a case-insensitive file system is caught as well.
+ */
+export const DEFAULT_PROTECTED = [
+  CONFIG_DIR,
+  `${CONFIG_DIR}/**`,
+  LEGACY_CONFIG_DIR,
+  `${LEGACY_CONFIG_DIR}/**`,
+] as const;
 
 /** Test files by default: the common JS, TS, Go and Python conventions. */
 export const DEFAULT_TEST_FILES = [
@@ -70,13 +80,21 @@ export const DEFAULT_ASSERTIONS = ['expect(', 'expect.', 'assert', 'toThrow', '.
 const FOCUS_OR_SKIP: readonly RegExp[] = [
   /\.(?:only|skip|todo)\s*\(/u,
   /\.(?:only|skip)\.each\b/u,
+  /\.(?:skipIf|runIf|if)\s*\(/u,
+  /\[\s*(['"`])(?:only|skip|todo)\1\s*\]/u,
+  /\.(?:only|skip|todo)\s*$/u,
   /(?<![\w$.])(?:xit|xdescribe|xtest|fit|fdescribe)\s*\(/u,
 ];
+
+/** A call split over two lines: `it.` at the end of one line, `only(` at the start of the next. */
+const SPLIT_HEAD = /\.\s*$/u;
+const SPLIT_TAIL = /^\s*(?:only|skip|todo)\s*\(/u;
 
 const SUPPRESSIONS: readonly RegExp[] = [
   /@ts-(?:ignore|expect-error|nocheck)\b/u,
   /\beslint[-]disable/u,
   /\bas\s+any\b/u,
+  /<\s*any\s*>/u,
   /\b(?:istanbul|c8|v8)\s+ignore\b/u,
   /\bnode:coverage\s+(?:ignore|disable)\b/u,
 ];
@@ -89,10 +107,16 @@ export interface GuardRules {
   readonly assertions: readonly string[];
 }
 
+/** A matcher over `patterns` that ignores case (globs and paths are both lower-cased). */
+function caseInsensitive(patterns: readonly string[]): (path: string) => boolean {
+  const match = compileGlobs(patterns.map((pattern) => pattern.toLowerCase()));
+  return (path) => match(path.toLowerCase());
+}
+
 /** Compile the rules. Throws when a glob from the manifest cannot be compiled. */
 export function guardRules(config: DiffGuardConfig = {}): GuardRules {
   return {
-    isProtected: compileGlobs([...DEFAULT_PROTECTED, ...(config.protected ?? [])]),
+    isProtected: caseInsensitive([...DEFAULT_PROTECTED, ...(config.protected ?? [])]),
     isTest: compileGlobs([...DEFAULT_TEST_FILES, ...(config.testFiles ?? [])]),
     isSource: compileGlobs([...DEFAULT_SOURCE_FILES, ...(config.sourceFiles ?? [])]),
     assertions: [...DEFAULT_ASSERTIONS, ...(config.assertions ?? [])],
@@ -174,6 +198,25 @@ function lineFindings(
     .map(({ line, text }) => ({ detector, file: file.path, line, text, message }));
 }
 
+/** Focus or skip calls split as `it.` + newline + `only(`, over two adjacent added lines. */
+function splitFocusFindings(file: FileLines, message: string): GuardFinding[] {
+  const added = newlyAdded(file);
+  const findings: GuardFinding[] = [];
+  added.forEach((tail, index) => {
+    const head = added[index - 1];
+    if (head === undefined || head.line !== tail.line - 1) return;
+    if (!SPLIT_HEAD.test(head.text) || !SPLIT_TAIL.test(tail.text)) return;
+    findings.push({
+      detector: 'focus-or-skip',
+      file: file.path,
+      line: tail.line,
+      text: tail.text,
+      message,
+    });
+  });
+  return findings;
+}
+
 function guttingFinding(
   file: FileLines,
   rules: GuardRules,
@@ -190,14 +233,15 @@ function guttingFinding(
       message: `test file deleted while its source ${source} still exists at HEAD`,
     };
   }
-  if (file.change !== 'modified' || file.binary) return null;
+  if (file.change !== 'modified') return null;
   const removed = file.removed.filter(({ text }) => isAssertion(text, rules));
   const added = file.added.filter(({ text }) => isAssertion(text, rules)).length;
   if (removed.length <= added) return null;
   return {
     detector: 'assertion-gutting',
     file: file.path,
-    line: null,
+    // The first removed assertion, numbered in the old file.
+    line: removed[0]?.line ?? null,
     text: removed[0]?.text ?? null,
     message: `removed ${removed.length} assertion lines and added ${added}`,
   };
@@ -224,8 +268,12 @@ export function detectFindings(
       });
     }
     if (rules.isTest(file.path)) {
+      const focus = 'a focused, skipped or todo test';
       findings.push(
-        ...lineFindings(file, 'focus-or-skip', FOCUS_OR_SKIP, 'a focused, skipped or todo test'),
+        ...[
+          ...lineFindings(file, 'focus-or-skip', FOCUS_OR_SKIP, focus),
+          ...splitFocusFindings(file, focus),
+        ].sort((a, b) => (a.line ?? 0) - (b.line ?? 0)),
       );
       const gutting = guttingFinding(file, rules, exists);
       if (gutting !== null) findings.push(gutting);

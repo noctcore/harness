@@ -1,15 +1,20 @@
-import type { FileReader } from '../manifest.js';
+import path from 'node:path';
+
+import { LEGACY_MANIFEST_RELATIVE_PATH, MANIFEST_RELATIVE_PATH } from '../paths.js';
 import { loadDiffConfig } from './config.js';
 import {
   type DiffRange,
   type GitRunner,
-  readHeadPaths,
+  readBlob,
   readLogOutput,
+  readNumstatOutput,
+  readTreePaths,
   readUnifiedOutput,
   resolveRange,
 } from './git.js';
 import { BAD_TRAILER, detectFindings, DETECTOR_IDS, type GuardRules, guardRules } from './guard.js';
 import { parseUnifiedDiff } from './lines.js';
+import { parseNumstat } from './numstat.js';
 import {
   applyAcknowledgements,
   type JudgedFinding,
@@ -33,7 +38,6 @@ export interface DiffGuardResult {
 export interface GuardRun {
   readonly dir: string;
   readonly base: string | undefined;
-  readonly read: FileReader;
   readonly git: GitRunner;
   readonly warn: (line: string) => void;
 }
@@ -54,14 +58,43 @@ function message(error: unknown): string {
 }
 
 /**
+ * The manifest files of `commit`, read from its tree (never the working tree, so neither an
+ * uncommitted edit nor a symlinked config folder can change the rules). Only the two paths the
+ * manifest loader reads, and only when the tree holds them as files.
+ */
+function readCommittedManifests(
+  commit: string,
+  paths: ReadonlySet<string>,
+  run: GuardRun,
+): Map<string, string> | string {
+  const files = new Map<string, string>();
+  for (const rel of [MANIFEST_RELATIVE_PATH, LEGACY_MANIFEST_RELATIVE_PATH]) {
+    if (!paths.has(rel)) continue;
+    const blob = readBlob(commit, rel, run.dir, run.git);
+    if (!blob.ok) return `cannot read ${rel} at HEAD: ${blob.reason}`;
+    files.set(path.join(run.dir, rel), blob.stdout);
+  }
+  return files;
+}
+
+/**
  * Judge `merge-base..HEAD`: run the detectors, apply the `Diff-Guard` trailers of the range,
- * and fail on any finding left unacknowledged. The guard config comes from the manifest in
- * `dir`, which is the branch being judged; a branch that edits it changes a protected path,
- * so that edit is a `gate-config` finding of its own. Never throws: a git, manifest or parse
- * problem is `blocked`.
+ * and fail on any finding left unacknowledged. The guard config comes from the manifest
+ * committed at HEAD, the branch being judged; a branch that edits it changes a protected
+ * path, so that edit is a `gate-config` finding of its own. Never throws: a git, manifest or
+ * parse problem is `blocked`.
  */
 export function runGuard(run: GuardRun): DiffGuardResult {
-  const loaded = loadDiffConfig(run.dir, run.read);
+  const headSha = run.git(['rev-parse', '--verify', 'HEAD'], run.dir);
+  if (!headSha.ok) return blocked(run.base ?? null, `cannot resolve HEAD: ${headSha.reason}`);
+  const head = headSha.stdout.trim();
+  const tree = readTreePaths(head, run.dir, run.git);
+  if (!tree.ok) return blocked(run.base ?? null, tree.reason);
+  const paths = new Set(tree.stdout.split('\0').filter((entry) => entry !== ''));
+  const manifests = readCommittedManifests(head, paths, run);
+  if (typeof manifests === 'string') return blocked(run.base ?? null, manifests);
+
+  const loaded = loadDiffConfig(run.dir, (file) => manifests.get(file) ?? null);
   if (loaded.kind === 'invalid') return blocked(run.base ?? null, loaded.reason);
   if (loaded.warning !== undefined) run.warn(loaded.warning);
   const base = run.base ?? loaded.config.base;
@@ -80,17 +113,27 @@ export function runGuard(run: GuardRun): DiffGuardResult {
 
   const range = resolveRange(base, run.dir, run.git);
   if ('ok' in range) return blocked(base, range.reason);
-  const unified = readUnifiedOutput(range, run.dir, run.git);
+  if (range.head !== head) return blocked(base, 'HEAD moved while the guard was reading it', range);
+  const unified = readUnifiedOutput(range, run.dir, run.git, { text: true });
   if (!unified.ok) return blocked(base, unified.reason, range);
-  const tree = readHeadPaths(range, run.dir, run.git);
-  if (!tree.ok) return blocked(base, tree.reason, range);
+  const numstat = readNumstatOutput(range, run.dir, run.git);
+  if (!numstat.ok) return blocked(base, numstat.reason, range);
   const log = readLogOutput(range, TRAILER_FORMAT, run.dir, run.git);
   if (!log.ok) return blocked(base, log.reason, range);
 
   let findings: JudgedFinding[];
   try {
-    const paths = new Set(tree.stdout.split('\0').filter((entry) => entry !== ''));
-    const detected = detectFindings(parseUnifiedDiff(unified.stdout), rules, (p) => paths.has(p));
+    // Read with --text, every file has its lines; numstat still says which ones git calls binary.
+    const binary = new Set(
+      parseNumstat(numstat.stdout)
+        .filter((row) => row.binary)
+        .map((row) => row.path),
+    );
+    const files = parseUnifiedDiff(unified.stdout).map((file) => ({
+      ...file,
+      binary: binary.has(file.path),
+    }));
+    const detected = detectFindings(files, rules, (p) => paths.has(p));
     const trailers = parseTrailers(log.stdout);
     findings = applyAcknowledgements(
       [...detected, ...trailers.problems],

@@ -131,13 +131,37 @@ export function readNumstatOutput(
   return run(diffArgs(range, ['--numstat', '-z']), cwd);
 }
 
+/** Options for {@link readUnifiedOutput}. */
+export interface UnifiedOptions {
+  /**
+   * Pass `--text`: list the lines of every file, even one git takes for binary. One NUL byte
+   * is enough for git to call a file binary and print no lines, so a reader that judges the
+   * lines themselves (the guard) must not let a file opt out that way.
+   */
+  readonly text?: boolean;
+}
+
 /** `git diff --unified=0` for `range`, raw. The line reader needs zero context lines. */
 export function readUnifiedOutput(
   range: DiffRange,
   cwd: string,
   run: GitRunner = nodeGit,
+  options: UnifiedOptions = {},
 ): GitOutput {
-  return run(diffArgs(range, ['--unified=0']), cwd);
+  return run(diffArgs(range, ['--unified=0', ...(options.text === true ? ['--text'] : [])]), cwd);
+}
+
+/**
+ * The content of `path` in the tree of `commit` (`git cat-file blob <commit>:<path>`), never
+ * the working tree and never through a textconv driver.
+ */
+export function readBlob(
+  commit: string,
+  path: string,
+  cwd: string,
+  run: GitRunner = nodeGit,
+): GitOutput {
+  return run(['cat-file', 'blob', `${commit}:${path}`], cwd);
 }
 
 /**
@@ -166,10 +190,10 @@ export function readLogOutput(
   );
 }
 
-/** Every file path in the tree of `range.head`, NUL-separated (`git ls-tree -r -z`). */
-export function readHeadPaths(range: DiffRange, cwd: string, run: GitRunner = nodeGit): GitOutput {
+/** Every file path in the tree of `commit`, NUL-separated (`git ls-tree -r -z`). */
+export function readTreePaths(commit: string, cwd: string, run: GitRunner = nodeGit): GitOutput {
   return run(
-    ['ls-tree', '-r', '-z', '--name-only', '--full-tree', '--end-of-options', range.head],
+    ['ls-tree', '-r', '-z', '--name-only', '--full-tree', '--end-of-options', commit],
     cwd,
   );
 }
