@@ -1,9 +1,7 @@
-import { readFileSync } from 'node:fs';
 import path from 'node:path';
 
-import type { FileReader } from '../manifest.js';
 import { type BudgetEvaluation, type BudgetLimits, evaluateBudget } from './budget.js';
-import { loadDiffConfig } from './config.js';
+import { committedPaths, type DiffBudgetConfig, loadCommittedDiffConfig } from './config.js';
 import { type DiffRange, type GitRunner, nodeGit, readNumstatOutput, resolveRange } from './git.js';
 import { renderGuard, runGuard } from './guard-cli.js';
 import { parseNumstat } from './numstat.js';
@@ -13,19 +11,20 @@ export interface DiffIO {
   readonly cwd: string;
   readonly stdout: (line: string) => void;
   readonly stderr: (line: string) => void;
-  readonly read?: FileReader;
   readonly git?: GitRunner;
 }
 
 export const DIFF_USAGE = `Usage:
-  harness diff budget [--base <ref>] [--max-lines <n>] [--max-files <n>] [--json] [--dir <path>]
+  harness diff budget --base <ref> [--max-lines <n>] [--max-files <n>] [--json] [--dir <path>]
   harness diff guard --base <ref> [--json] [--dir <path>]
 
 Both read the branch as the merge-base of <ref> and HEAD, up to HEAD, with renames read as a
 delete plus an add.
 
 budget measures changed lines (additions plus deletions) and changed files against a limit; a
-binary file counts as one file and no lines.
+binary file counts as one file and no lines. It reads diff.budget from the manifest committed at
+the merge base, never the working tree or the branch's own commits; only when the merge base has
+no diff.budget (first adoption) does it read the manifest committed at HEAD, and says so.
 
 guard flags what turns a red gate green without fixing anything, by detector:
   focus-or-skip      an added .only( .skip( .todo( .skipIf( .runIf( .if( xit( xdescribe( xtest( fit(
@@ -49,9 +48,9 @@ guard flags what turns a red gate green without fixing anything, by detector:
   detector or a bad glob is itself a finding (bad-trailer).
 
 Options:
-  --base <ref>      The branch to measure against. budget: defaults to diff.base in the
-                    manifest. guard: required, and diff.base is never read (the branch
-                    being judged could point it at HEAD and hide its own changes)
+  --base <ref>      The branch to measure against. Required by both; diff.base is never
+                    read (the branch being measured could point it at HEAD and hide its
+                    own changes)
   --max-lines <n>   budget: limit on changed lines (overrides diff.budget.maxChangedLines)
   --max-files <n>   budget: limit on changed files (overrides diff.budget.maxChangedFiles)
   --json            Print the machine-readable result instead of the report
@@ -59,10 +58,9 @@ Options:
   --help            Print this help and exit
 
 The manifest (.noctcore/harness.json) key:
-  "diff": { "base": "origin/main",
-            "budget": { "maxChangedLines": 800, "maxChangedFiles": 40, "exclude": ["pnpm-lock.yaml"] },
+  "diff": { "budget": { "maxChangedLines": 800, "maxChangedFiles": 40, "exclude": ["pnpm-lock.yaml"] },
             "guard": { "protected": ["eslint.config.*"], "testFiles": [], "sourceFiles": [], "assertions": [] } }
-  diff.base is read by diff budget only; diff guard ignores it and always needs --base.
+  diff.base is still accepted in the manifest so old ones load, but nothing reads it.
   Globs are repo-relative; excluded files are listed, not counted. Every guard list adds to the
   defaults and cannot remove one.
 
@@ -123,12 +121,20 @@ function parseDiffArgs(argv: readonly string[], cwd: string): DiffArgs {
   };
 }
 
+/**
+ * Which committed manifest the budget came from: the merge base, or HEAD when the merge base
+ * has no `diff.budget` yet (first adoption).
+ */
+export type BudgetSource = 'merge-base' | 'head';
+
 /** The shape `--json` prints. */
 export interface DiffBudgetResult {
   readonly status: 'passed' | 'failed' | 'blocked';
   readonly base: string | null;
   readonly mergeBase: string | null;
   readonly head: string | null;
+  /** The manifest the budget was read from; null when the run was blocked before reading one. */
+  readonly budgetSource: BudgetSource | null;
   readonly totals: { readonly lines: number; readonly files: number };
   readonly limits: BudgetLimits;
   readonly excluded: BudgetEvaluation['excluded'];
@@ -142,12 +148,14 @@ function blocked(
   limits: BudgetLimits,
   reason: string,
   range?: DiffRange,
+  budgetSource: BudgetSource | null = null,
 ): DiffBudgetResult {
   return {
     status: 'blocked',
     base,
     mergeBase: range?.mergeBase ?? null,
     head: range?.head ?? null,
+    budgetSource,
     totals: { lines: 0, files: 0 },
     limits,
     excluded: [],
@@ -156,8 +164,12 @@ function blocked(
   };
 }
 
-const NO_LIMITS: BudgetLimits = { maxChangedLines: null, maxChangedFiles: null };
 const TABLE_ROWS = 10;
+
+const SOURCE_LINE: Record<BudgetSource, string> = {
+  'merge-base': 'budget from the manifest committed at the merge base',
+  head: 'budget from the manifest committed at HEAD (first adoption: the merge base has no diff.budget)',
+};
 
 function renderTable(result: DiffBudgetResult): string[] {
   const out: string[] = [];
@@ -166,6 +178,7 @@ function renderTable(result: DiffBudgetResult): string[] {
     result.mergeBase === null ? '' : `, merge base ${result.mergeBase.slice(0, 12)}`;
   const where = result.base === null ? '' : ` (base ${result.base}${mergeBase})`;
   out.push(`diff budget: ${result.status}${where}`);
+  if (result.budgetSource !== null) out.push(`  ${SOURCE_LINE[result.budgetSource]}`);
   for (const reason of result.reasons) out.push(`  ${reason}`);
   if (result.status !== 'blocked') {
     out.push(
@@ -254,64 +267,99 @@ function guard(args: DiffArgs, io: DiffIO): number {
   return result.status === 'passed' ? 0 : result.status === 'failed' ? 1 : 2;
 }
 
+const NO_BASE =
+  'no base ref: pass --base <ref> (diff.base is never read: the branch being measured could point it at HEAD)';
+
+/** The budget config, read from a committed manifest, or why it could not be read. */
+type BudgetRead =
+  | {
+      readonly ok: true;
+      readonly budget: DiffBudgetConfig | undefined;
+      readonly source: BudgetSource;
+    }
+  | { readonly ok: false; readonly reason: string; readonly source: BudgetSource };
+
+/** `diff.budget` from the manifest committed at `commit`, named `label` in a failure. */
+function readBudgetAt(
+  source: BudgetSource,
+  commit: string,
+  label: string,
+  dir: string,
+  run: GitRunner,
+  warn: (line: string) => void,
+): BudgetRead {
+  const where = `the manifest committed at ${label} (${commit.slice(0, 12)})`;
+  const paths = committedPaths(commit, dir, run);
+  if (typeof paths === 'string') return { ok: false, reason: `${where}: ${paths}`, source };
+  const loaded = loadCommittedDiffConfig(commit, label, paths, dir, run);
+  if (loaded.kind === 'invalid') return { ok: false, reason: `${where}: ${loaded.reason}`, source };
+  if (loaded.warning !== undefined) warn(loaded.warning);
+  return { ok: true, budget: loaded.config.budget, source };
+}
+
+/**
+ * Read `diff.budget` from the manifest committed at the merge base: the branch being measured
+ * owns its working tree and its own commits, so neither may decide its limits or excludes.
+ * Only when the merge base has no `diff.budget` at all (first adoption) is the manifest
+ * committed at HEAD read instead, and the result says so.
+ */
+function readBudget(
+  range: DiffRange,
+  dir: string,
+  run: GitRunner,
+  warn: (line: string) => void,
+): BudgetRead {
+  const atBase = readBudgetAt('merge-base', range.mergeBase, 'the merge base', dir, run, warn);
+  if (!atBase.ok || atBase.budget !== undefined) return atBase;
+  return readBudgetAt('head', range.head, 'HEAD', dir, run, warn);
+}
+
 function measure(
   args: DiffArgs,
   maxLines: number | null,
   maxFiles: number | null,
   io: DiffIO,
 ): DiffBudgetResult {
-  const read: FileReader =
-    io.read ??
-    ((file) => {
-      try {
-        return readFileSync(file, 'utf8');
-      } catch {
-        return null;
-      }
-    });
   const run = io.git ?? nodeGit;
+  const flagLimits: BudgetLimits = { maxChangedLines: maxLines, maxChangedFiles: maxFiles };
+  const base = args.base;
+  if (base === undefined) return blocked(null, flagLimits, NO_BASE);
 
-  const loaded = loadDiffConfig(args.dir, read);
-  if (loaded.kind === 'invalid') return blocked(args.base ?? null, NO_LIMITS, loaded.reason);
-  if (loaded.warning !== undefined) io.stderr(loaded.warning);
-  const budget = loaded.config.budget;
+  const range = resolveRange(base, args.dir, run);
+  if ('ok' in range) return blocked(base, flagLimits, range.reason);
+
+  const read = readBudget(range, args.dir, run, io.stderr);
+  if (!read.ok) return blocked(base, flagLimits, read.reason, range, read.source);
+  const budget = read.budget;
   const limits: BudgetLimits = {
     maxChangedLines: maxLines ?? budget?.maxChangedLines ?? null,
     maxChangedFiles: maxFiles ?? budget?.maxChangedFiles ?? null,
   };
-  const base = args.base ?? loaded.config.base;
-
   if (limits.maxChangedLines === null && limits.maxChangedFiles === null) {
     return blocked(
-      base ?? null,
+      base,
       limits,
-      'no diff budget is configured: set diff.budget.maxChangedLines or maxChangedFiles in .noctcore/harness.json, or pass --max-lines or --max-files (a skipped check proves nothing, so this is blocked, not passed)',
+      'no diff budget is configured: commit diff.budget.maxChangedLines or maxChangedFiles in .noctcore/harness.json on the base branch, or pass --max-lines or --max-files (a skipped check proves nothing, so this is blocked, not passed)',
+      range,
+      read.source,
     );
   }
-  if (base === undefined) {
-    return blocked(
-      null,
-      limits,
-      'no base ref: pass --base <ref> or set diff.base in .noctcore/harness.json',
-    );
-  }
-
-  const range = resolveRange(base, args.dir, run);
-  if ('ok' in range) return blocked(base, limits, range.reason);
 
   const numstat = readNumstatOutput(range, args.dir, run);
-  if (!numstat.ok) return blocked(base, limits, numstat.reason, range);
+  if (!numstat.ok) return blocked(base, limits, numstat.reason, range, read.source);
   let evaluation: BudgetEvaluation;
   try {
     evaluation = evaluateBudget(parseNumstat(numstat.stdout), limits, budget?.exclude ?? []);
   } catch (error) {
-    return blocked(base, limits, error instanceof Error ? error.message : String(error), range);
+    const reason = error instanceof Error ? error.message : String(error);
+    return blocked(base, limits, reason, range, read.source);
   }
   return {
     status: evaluation.status,
     base,
     mergeBase: range.mergeBase,
     head: range.head,
+    budgetSource: read.source,
     totals: evaluation.totals,
     limits,
     excluded: evaluation.excluded,
