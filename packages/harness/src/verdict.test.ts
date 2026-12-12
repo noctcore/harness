@@ -260,6 +260,19 @@ describe('record paths', () => {
     expect('path' in recordPath(dir, 'main', 'rev', () => 'ok')).toBe(true);
   });
 
+  test('reviewer names that differ only by case share one file, other reviewers do not', () => {
+    const file = (reviewer: string): string => {
+      const target = recordPath(dir, 'main', reviewer);
+      if ('error' in target) throw new Error(target.error);
+      return target.path;
+    };
+    expect(file('Gate')).toBe(file('gate'));
+    expect(file('GATE')).toBe(file('gate'));
+    expect(path.basename(file('Gate'))).toBe('gate.json');
+    expect(file('gate')).not.toBe(file('gate2'));
+    expect(file('kirei-gate')).not.toBe(file('gate'));
+  });
+
   test('a reviewer that is a path, absolute or dotted is refused', () => {
     for (const name of ['../x', '..', '.', '/abs', 'a/b', 'a\\b', '', '.hidden', 'x..y', 'a b']) {
       expect(isValidReviewer(name)).toBe(false);
@@ -360,6 +373,33 @@ describe('verdict record', () => {
 });
 
 describe('verdict check', () => {
+  test('reviewer names are case-insensitive: GATE finds a record written as gate', () => {
+    const repo = makeRepo();
+    record(repo, 'gate', 'VERDICT: MERGE\n');
+    const result = check(repo, 'GATE');
+    expect(result.code).toBe(0);
+    expect(result.out[0]).toContain('passed');
+  });
+
+  test('recording Gate after gate replaces the one record, whatever the file system', () => {
+    const repo = makeRepo();
+    record(repo, 'gate', 'VERDICT: HOLD\n');
+    record(repo, 'Gate', 'VERDICT: MERGE\n');
+    expect(check(repo, 'gate').code).toBe(0);
+    const files = readdirSync(
+      path.join(repo, '.verdicts', readdirSync(path.join(repo, '.verdicts'))[0]!),
+    );
+    expect(files).toEqual(['gate.json']);
+  });
+
+  test('two different reviewers still keep two records', () => {
+    const repo = makeRepo();
+    record(repo, 'gate', 'VERDICT: MERGE\n');
+    record(repo, 'other', 'VERDICT: HOLD\n');
+    expect(check(repo, 'gate').code).toBe(0);
+    expect(check(repo, 'other').code).toBe(1);
+  });
+
   test('accept: a matching accepting record passes', () => {
     const repo = makeRepo();
     record(repo, 'gate', 'VERDICT: MERGE\n');
