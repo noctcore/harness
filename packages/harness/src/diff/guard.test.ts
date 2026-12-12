@@ -682,7 +682,7 @@ describe('diff guard: cleanup', () => {
   test('member forms on something that is not a test API are not focus findings', () => {
     expect(judgeTestSource("config.if('dark');\nconst o = obj['skip'];\n")).toEqual([]);
     expect(judgeTestSource('const x = opts.only,\nfoo.skip;\nbar.todo\n')).toEqual([]);
-    expect(judgeTestSource('const c = config.if(\n  ok,\n);\nmyit.only();\n')).toEqual([]);
+    expect(judgeTestSource('const c = config.if(\n  ok,\n);\n')).toEqual([]);
   });
 
   test('member forms on a test API, a chain of one or a call result are focus findings', () => {
@@ -701,6 +701,46 @@ describe('diff guard: cleanup', () => {
         ].join('\n'),
       ),
     ).toEqual([1, 2, 3, 4, 5, 6, 7, 8].map((n) => `focus-or-skip src/c.test.ts:${n}`));
+  });
+
+  test('call forms are flagged on any receiver, as in 0.11.0', () => {
+    const calls = [
+      "specify.only('a', () => {});",
+      "specify.skip('a', () => {});",
+      "Deno.test.only('a', () => {});",
+      "QUnit.only('a', () => {});",
+      "QUnit.skip('a', () => {});",
+      "QUnit.test.only('a', () => {});",
+      "QUnit.module.only('a', () => {});",
+      "tap.only('a', () => {});",
+      "tap.skip('a', () => {});",
+      "tap.test.skip('a', () => {});",
+      "tape.only('a', () => {});",
+      'this.skip();',
+      "t.skip('r');",
+      "t.only('a', () => {});",
+      "scenario.only('a', () => {});",
+      "Feature.skip('a', () => {});",
+      "vi.describe.only('a', () => {});",
+      "vitest.it.only('a', () => {});",
+      "jest.it.only('a', () => {});",
+      "global.it.only('a', () => {});",
+      "globalThis.describe.skip('a', () => {});",
+      "test['concurrent'].only('a', () => {});",
+      "runner['only']('a', () => {});",
+      'runner["skip"]("a", () => {});',
+      'x.todo("a");',
+    ];
+    expect(judgeTestSource(`${calls.join('\n')}\n`)).toEqual(
+      calls.map((_, index) => `focus-or-skip src/c.test.ts:${index + 1}`),
+    );
+  });
+
+  test('the if family needs a test API receiver, with or without a call result', () => {
+    expect(
+      judgeTestSource("it.skipIf(c)('a', f);\ntest.runIf(c)('b', f);\nit.if(c)('c', f);\n"),
+    ).toEqual([1, 2, 3].map((n) => `focus-or-skip src/c.test.ts:${n}`));
+    expect(judgeTestSource("foo.skipIf(c)('a', f);\nconfig.runIf(c);\n")).toEqual([]);
   });
 
   test('a very long line of dotted members costs no catastrophic backtracking', () => {
