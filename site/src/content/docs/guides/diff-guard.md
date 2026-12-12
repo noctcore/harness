@@ -52,9 +52,10 @@ that are plain code far more often are flagged only when the receiver is a test 
 `describe`, `suite`, `context` or `bench` (with an `x` or `f` prefix on the first five), followed by
 any chain such as `test.concurrent.skipIf(c)`. They are `.if(`, `.skipIf(` and `.runIf(`, a bracket
 form that is not a call, and the alias that ends a line. So `config.if(`, `obj['skip']` as data and
-`x = opts.only,` are not findings, while `it.skipIf(c)(` and `const f = it.only;` are. An alias
-that ends a line after `describe.each(...)` (for example `describe.each(rows).skip`) is not
-recognized.
+`x = opts.only,` are not findings, while `it.skipIf(c)(` and `const f = it.only;` are. The test API receivers also include `tap`, `tape`, `specify` and `QUnit`, each optionally behind
+`vi.`, `vitest.`, `jest.`, `global.`, `globalThis.` or `Deno.`. A call whose last line is `).skip;`
+(for example `describe.each(rows)(` then `'n',` then `).skip;` on the next lines) is not
+recognized as an alias, because the line holds no receiver.
 
 ### `new-suppression`
 

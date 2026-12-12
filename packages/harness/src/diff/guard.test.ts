@@ -736,6 +736,23 @@ describe('diff guard: cleanup', () => {
     );
   });
 
+  test('prefixed and library receivers count as test APIs for the if family and aliases', () => {
+    const lines = [
+      'vitest.it.skipIf(c)(a, f);',
+      'globalThis.describe.runIf(c)(a, f);',
+      'vi.test.skipIf(c)(a, f);',
+      'global.it.if(c)(a, f);',
+      'const al = vitest.it.only;',
+      'const al2 = tap.only;',
+      'const al3 = QUnit.test.skip;',
+      "QUnit.module['only'];",
+      'specify.skipIf(c)(a, f);',
+    ];
+    expect(judgeTestSource(`${lines.join('\n')}\n`)).toEqual(
+      lines.map((_, index) => `focus-or-skip src/c.test.ts:${index + 1}`),
+    );
+  });
+
   test('the if family needs a test API receiver, with or without a call result', () => {
     expect(
       judgeTestSource("it.skipIf(c)('a', f);\ntest.runIf(c)('b', f);\nit.if(c)('c', f);\n"),

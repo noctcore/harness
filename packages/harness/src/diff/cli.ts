@@ -30,9 +30,9 @@ binary file counts as one file and no lines.
 guard flags what turns a red gate green without fixing anything, by detector:
   focus-or-skip      an added .only( .skip( .todo( .skipIf( .runIf( .if( xit( xdescribe( xtest( fit(
                      fdescribe( in a test file, the ['only'] bracket forms and calls split over lines. The call
-                     forms (.only( .skip( .todo( and ['only'](...)) match any receiver; .skipIf(
+                     forms (.only( .skip( .todo( .only.each .skip.each and ['only'](...)) match any receiver; .skipIf(
                      .runIf( .if( , a bracket form that is not a call and a line ending in .only,
-                     .skip or .todo (an alias) need a test API receiver (it, test, describe, ...)
+                     .skip or .todo (an alias) need a test API receiver (it, test, describe, tap, ...)
   new-suppression    an added suppression in a non-test source file: a TypeScript ignore,
                      expect-error or nocheck directive, an ESLint disable comment, a cast to any,
                      or a coverage-ignore pragma (istanbul, c8, v8, node:coverage)
