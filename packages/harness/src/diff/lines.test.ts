@@ -98,6 +98,12 @@ describe('parseUnifiedDiff', () => {
       'unreadable diff line inside a hunk',
     );
   });
+
+  test('throws on a hunk that comes before any file header instead of dropping its lines', () => {
+    expect(() => parseUnifiedDiff('@@ -0,0 +1 @@\n+it.only("x")\n')).toThrow(
+      'a hunk before any "diff --git" file header',
+    );
+  });
 });
 
 describe('parseNumstat and the git readers', () => {
