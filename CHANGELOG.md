@@ -4,6 +4,30 @@
 
 Each package has its own version. Each section is one publish run, named by its date, with every package and version it published. The same notes are on the [docs site](https://noctcore.github.io/harness/changelog/) and in the GitHub release of each run.
 
+## 2026-12-12
+
+Published `@noctcore/harness` 0.11.0.
+
+### Behaviour changes and actions needed
+
+- `@noctcore/harness`: Add `harness diff budget`, which fails a branch whose diff is over a limit on changed lines or changed files. ([#64](https://github.com/noctcore/harness/pull/64), [docs](https://noctcore.github.io/harness/guides/diff-budget/))
+
+  **Behaviour change:** nothing runs unless you call it. It measures the merge base of `--base` and HEAD with renames read as a delete plus an add, counts a binary file as one file and no lines, and reports files that match `diff.budget.exclude` without counting them. It exits 0 (equal to a limit passes), 1 (over) or 2 (blocked: no budget configured, a bad ref or no merge base, an unreadable manifest). It needs git 2.40 or newer, reads attributes from the merge-base tree, and makes no network call.
+
+  **Action needed:** to gate a branch, set `diff.budget` (`maxChangedLines`, `maxChangedFiles`, `exclude`) and optionally `diff.base` in `.noctcore/harness.json`, then run `harness diff budget --base <ref>`.
+
+- `@noctcore/harness`: Add `harness verdict record` and `check`, and `@noctcore/harness/verdict` with `treeFingerprint`, to pin reviewer verdicts to the tree they judged. ([#66](https://github.com/noctcore/harness/pull/66), [docs](https://noctcore.github.io/harness/guides/verdict/))
+
+  **Behaviour change:** nothing runs unless you call it. `record` stores the last `VERDICT: <TOKEN>` line of a reviewer's output with the commit and a content fingerprint of the tree. `check --require a,b` passes only when each required reviewer accepted this exact tree; a rejected or stale verdict is failed (exit 1) and a missing one is blocked (exit 2). It makes no network call.
+
+  **Action needed:** to use it, set `verdict.dir` (a gitignored folder) and optionally `verdict.accept` in `.noctcore/harness.json`, or pass `--dir`, then run `harness verdict record` after a review and `harness verdict check` before a merge.
+
+- `@noctcore/harness`: Add `harness diff guard`, which fails a branch that skips tests, guts assertions, adds suppressions or edits the gate's own config. ([#67](https://github.com/noctcore/harness/pull/67), [docs](https://noctcore.github.io/harness/guides/diff-guard/))
+
+  **Behaviour change:** nothing runs unless you call it. It reads the merge base of `--base` and HEAD and reports four detectors: `focus-or-skip` (an added `.only(`, `.skip(`, `xit(` and the like in a test file), `new-suppression` (an added TypeScript ignore directive, ESLint disable, `as any` or coverage-ignore pragma in a non-test source file), `gate-config` (any change under `.noctcore/**` or another protected path, mode-only and binary changes included) and `assertion-gutting` (a test file that removes more assertion lines than it adds, or a deleted test whose source still exists). A line only moved within a file is not a finding. It exits 0, 1 (any unacknowledged finding) or 2 (blocked: a bad ref, a git failure, an unreadable manifest), needs git 2.40 or newer and makes no network call. The shared unified-diff reader now throws on a hunk that arrives before any file header.
+
+  **Action needed:** to gate a branch, run `harness diff guard --base <ref>`; widen it with `diff.guard` (`protected`, `testFiles`, `sourceFiles`, `assertions`, each adding to the defaults) in `.noctcore/harness.json`, and acknowledge a legitimate finding with a `Diff-Guard: <detector-id> <path-glob>: <reason>` commit trailer.
+
 ## 2026-12-03.2
 
 Published `@noctcore/harness` 0.10.1.
