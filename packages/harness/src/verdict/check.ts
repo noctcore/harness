@@ -42,6 +42,13 @@ export function judgeReviewer(
     return { reviewer, status: 'failed', reason: `the record is unusable: ${lookup.reason}` };
   }
   const { record } = lookup;
+  if (record.reviewer !== reviewer) {
+    return {
+      reviewer,
+      status: 'failed',
+      reason: `the record belongs to reviewer ${JSON.stringify(record.reviewer)}`,
+    };
+  }
   const verdict = record.verdict;
   if (!accept.includes(verdict)) {
     return {
