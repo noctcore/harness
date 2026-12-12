@@ -22,9 +22,10 @@ Both read the branch as the merge-base of <ref> and HEAD, up to HEAD, with renam
 delete plus an add.
 
 budget measures changed lines (additions plus deletions) and changed files against a limit; a
-binary file counts as one file and no lines. It reads diff.budget from the manifest committed at
-the merge base, never the working tree or the branch's own commits; only when the merge base has
-no diff.budget (first adoption) does it read the manifest committed at HEAD, and says so.
+binary file counts as one file and no lines. It reads diff.budget from the first committed
+manifest that has one: the merge base (an older budget there applies as is), then the tip of the
+base ref (a branch forked before the budget landed), then HEAD (first adoption only); never the
+working tree. The result names the source (budgetSource merge-base, base or head).
 
 guard flags what turns a red gate green without fixing anything, by detector:
   focus-or-skip      an added .only( .skip( .todo( .skipIf( .runIf( .if( xit( xdescribe( xtest( fit(
@@ -122,10 +123,11 @@ function parseDiffArgs(argv: readonly string[], cwd: string): DiffArgs {
 }
 
 /**
- * Which committed manifest the budget came from: the merge base, or HEAD when the merge base
- * has no `diff.budget` yet (first adoption).
+ * Which committed manifest the budget came from: the merge base; the tip of the `--base` ref
+ * when the merge base predates the budget; HEAD only when neither has a `diff.budget` (first
+ * adoption).
  */
-export type BudgetSource = 'merge-base' | 'head';
+export type BudgetSource = 'merge-base' | 'base' | 'head';
 
 /** The shape `--json` prints. */
 export interface DiffBudgetResult {
@@ -168,7 +170,8 @@ const TABLE_ROWS = 10;
 
 const SOURCE_LINE: Record<BudgetSource, string> = {
   'merge-base': 'budget from the manifest committed at the merge base',
-  head: 'budget from the manifest committed at HEAD (first adoption: the merge base has no diff.budget)',
+  base: "budget from the manifest committed at the tip of the base ref (the merge base predates the budget, so the base ref's current diff.budget applies)",
+  head: 'budget from the manifest committed at HEAD (first adoption: neither the merge base nor the base ref has a diff.budget)',
 };
 
 function renderTable(result: DiffBudgetResult): string[] {
@@ -288,11 +291,13 @@ function readBudgetAt(
   run: GitRunner,
   warn: (line: string) => void,
 ): BudgetRead {
-  const where = `the manifest committed at ${label} (${commit.slice(0, 12)})`;
   const paths = committedPaths(commit, dir, run);
-  if (typeof paths === 'string') return { ok: false, reason: `${where}: ${paths}`, source };
+  if (typeof paths === 'string') {
+    const where = `the manifest committed at ${label} (${commit.slice(0, 12)})`;
+    return { ok: false, reason: `${where}: ${paths}`, source };
+  }
   const loaded = loadCommittedDiffConfig(commit, label, paths, dir, run);
-  if (loaded.kind === 'invalid') return { ok: false, reason: `${where}: ${loaded.reason}`, source };
+  if (loaded.kind === 'invalid') return { ok: false, reason: loaded.reason, source };
   if (loaded.warning !== undefined) warn(loaded.warning);
   return { ok: true, budget: loaded.config.budget, source };
 }
@@ -300,8 +305,11 @@ function readBudgetAt(
 /**
  * Read `diff.budget` from the manifest committed at the merge base: the branch being measured
  * owns its working tree and its own commits, so neither may decide its limits or excludes.
- * Only when the merge base has no `diff.budget` at all (first adoption) is the manifest
- * committed at HEAD read instead, and the result says so.
+ * When the merge base has no `diff.budget` (a branch forked before the budget landed), the
+ * manifest committed at the tip of the `--base` ref is read, which the branch cannot edit
+ * either. Only when that has none too (first adoption) is the manifest committed at HEAD read.
+ * An invalid manifest at the source being read stops there: it is never skipped. The result
+ * says which source applied.
  */
 function readBudget(
   range: DiffRange,
@@ -311,6 +319,13 @@ function readBudget(
 ): BudgetRead {
   const atBase = readBudgetAt('merge-base', range.mergeBase, 'the merge base', dir, run, warn);
   if (!atBase.ok || atBase.budget !== undefined) return atBase;
+  const tip = run(['rev-list', '--max-count=1', '--end-of-options', range.base], dir);
+  if (!tip.ok) {
+    return { ok: false, reason: `cannot resolve ${range.base}: ${tip.reason}`, source: 'base' };
+  }
+  const baseTip = tip.stdout.trim();
+  const atTip = readBudgetAt('base', baseTip, 'the tip of the base ref', dir, run, warn);
+  if (!atTip.ok || atTip.budget !== undefined) return atTip;
   return readBudgetAt('head', range.head, 'HEAD', dir, run, warn);
 }
 

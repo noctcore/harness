@@ -205,15 +205,86 @@ describe('an invalid manifest at the source it reads is blocked', () => {
     expect(result.reasons[0]).toContain('maxChangedLines');
   });
 
-  test('a newer schemaVersion at the merge base is blocked', () => {
-    const repo = repoWithBase();
+  test('a newer schemaVersion at the merge base is blocked, whatever HEAD has', () => {
+    const repo = repoWithBase({ budget: { maxChangedLines: 1000 } });
     repo.git('checkout', '-q', 'main');
     repo.write(MANIFEST, JSON.stringify({ schemaVersion: 99, diff: { budget: {} } }));
     repo.commit();
+    const mergeBase = repo.git('rev-parse', 'HEAD');
     repo.git('checkout', '-q', 'feature');
     repo.git('merge', '-q', '--ff-only', 'main');
-    const { code, result } = runJson(repo, '--base', 'main', '--max-lines', '10');
+    repo.write(
+      MANIFEST,
+      JSON.stringify({ schemaVersion: 1, diff: { budget: { maxChangedLines: 1000 } } }),
+    );
+    repo.commit();
+    const { code, result } = runJson(repo, '--base', 'main');
     expect(code).toBe(2);
-    expect(result.reasons[0]).toContain('schemaVersion');
+    expect(result.budgetSource).toBe('merge-base');
+    expect(result.reasons[0]).toContain(`the merge base (${mergeBase.slice(0, 12)})`);
+    expect(result.reasons[0]).toContain('schemaVersion 99');
+  });
+
+  test('a blocked reason names the repo-relative manifest path, never the working tree', () => {
+    const repo = new TestRepo();
+    repos.push(repo);
+    repo.write(MANIFEST, '{ not json');
+    repo.commit('chore(repo): base');
+    const { result } = runJson(repo, '--base', 'main', '--max-lines', '10');
+    expect(result.reasons[0]).toContain('harness.json is not valid JSON');
+    expect(result.reasons[0]).not.toContain(repo.dir);
+  });
+});
+
+/** `main`: pre (no budget), then `diff` adopted, then more; `feature` forked from pre. */
+function staleFork(adopted: string): TestRepo {
+  const repo = new TestRepo();
+  repos.push(repo);
+  repo.write('base.txt', 'base\n');
+  repo.commit('chore(repo): pre');
+  repo.git('branch', 'feature');
+  repo.write(MANIFEST, adopted);
+  repo.commit('chore(repo): adopt');
+  repo.write('later.txt', 'later\n');
+  repo.commit('chore(repo): later');
+  repo.git('checkout', '-q', 'feature');
+  return repo;
+}
+
+describe('a branch forked before the budget landed', () => {
+  test('is measured against the base ref budget, not its own (budgetSource base)', () => {
+    const repo = staleFork(manifestText({ budget: { maxChangedLines: 10 } }));
+    repo.write(MANIFEST, manifestText({ budget: { maxChangedLines: 100000 } }));
+    repo.write('big.txt', lines('x', 500));
+    repo.commit();
+    const { code, result } = runJson(repo, '--base', 'main');
+    expect(code).toBe(1);
+    expect(result.budgetSource).toBe('base');
+    expect(result.limits.maxChangedLines).toBe(10);
+    const text = run(repo, '--base', 'main').out.join('\n');
+    expect(text).toContain('budget from the manifest committed at the tip of the base ref');
+    expect(text).not.toContain('first adoption');
+  });
+
+  test('an invalid manifest at the base tip is blocked, never skipped to HEAD', () => {
+    const repo = staleFork('{ not json');
+    repo.write(MANIFEST, manifestText({ budget: { maxChangedLines: 100000 } }));
+    repo.commit();
+    const { code, result } = runJson(repo, '--base', 'main');
+    expect(code).toBe(2);
+    expect(result.budgetSource).toBe('base');
+    expect(result.reasons[0]).toContain('the tip of the base ref');
+    expect(result.reasons[0]).toContain('not valid JSON');
+  });
+
+  test('first adoption still reads HEAD when the moved-on base ref has no budget either', () => {
+    const repo = staleFork(manifestText({ guard: { protected: ['x'] } }));
+    repo.write(MANIFEST, manifestText({ budget: { maxChangedLines: 3 } }));
+    repo.write('a.txt', lines('a', 10));
+    repo.commit();
+    const { code, result } = runJson(repo, '--base', 'main');
+    expect(code).toBe(1);
+    expect(result.budgetSource).toBe('head');
+    expect(result.limits.maxChangedLines).toBe(3);
   });
 });

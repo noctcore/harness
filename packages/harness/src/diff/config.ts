@@ -180,14 +180,12 @@ export function committedPaths(
 }
 
 /**
- * The manifest files of `commit`, read from its tree (never the working tree, so neither an
- * uncommitted edit nor a symlinked config folder can change the rules). Only the two paths the
- * manifest loader reads, and only when the tree holds them as files. `label` names the commit
- * in a failure ("HEAD", "the merge base").
+ * The manifest files of `commit`, keyed by their repo-relative path, read from its tree (never
+ * the working tree, so neither an uncommitted edit nor a symlinked config folder can change the
+ * rules). Only the two paths the manifest loader reads, and only when the tree holds them.
  */
 function readCommittedManifests(
   commit: string,
-  label: string,
   paths: ReadonlySet<string>,
   dir: string,
   git: GitRunner,
@@ -196,15 +194,18 @@ function readCommittedManifests(
   for (const rel of [MANIFEST_RELATIVE_PATH, LEGACY_MANIFEST_RELATIVE_PATH]) {
     if (!paths.has(rel)) continue;
     const blob = readBlob(commit, rel, dir, git);
-    if (!blob.ok) return `cannot read ${rel} at ${label}: ${blob.reason}`;
-    files.set(path.join(dir, rel), blob.stdout);
+    if (!blob.ok) return `cannot read ${rel}: ${blob.reason}`;
+    // Keyed as the loader asks for it: `path.join('', rel)`, which is `rel` with this OS's separator.
+    files.set(path.join('', rel), blob.stdout);
   }
   return files;
 }
 
 /**
  * {@link loadDiffConfig} over the manifest committed at `commit` (whose tree lists `paths`),
- * with the same legacy fallback, conflict and schema gates.
+ * with the same legacy fallback, conflict and schema gates. A failure names the commit by
+ * `label` ("HEAD", "the merge base") and its short sha, and the manifest by its repo-relative
+ * path, never a working-tree path.
  */
 export function loadCommittedDiffConfig(
   commit: string,
@@ -213,7 +214,12 @@ export function loadCommittedDiffConfig(
   dir: string,
   git: GitRunner,
 ): DiffConfigOutcome {
-  const manifests = readCommittedManifests(commit, label, paths, dir, git);
-  if (typeof manifests === 'string') return { kind: 'invalid', reason: manifests };
-  return loadDiffConfig(dir, (file) => manifests.get(file) ?? null);
+  const where = `the manifest committed at ${label} (${commit.slice(0, 12)})`;
+  const manifests = readCommittedManifests(commit, paths, dir, git);
+  if (typeof manifests === 'string') return { kind: 'invalid', reason: `${where}: ${manifests}` };
+  // An empty dir makes the loader's paths repo-relative, the keys of `manifests`.
+  const loaded = loadDiffConfig('', (file) => manifests.get(file) ?? null);
+  return loaded.kind === 'invalid'
+    ? { kind: 'invalid', reason: `${where}: ${loaded.reason}` }
+    : loaded;
 }
