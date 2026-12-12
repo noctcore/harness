@@ -26,6 +26,8 @@ harness lint-meta [--dir <path>] [--registry <path>]
 harness catalog [--dir <path>] [--registry <path>] [--out <path>] [--check]
 harness precompress <dir> [--never <path>...] [--min-length <n>] [--check]
 harness diff budget [--base <ref>] [--max-lines <n>] [--max-files <n>] [--json]
+harness verdict record --reviewer <name> [--model <id>] [--base <ref>] --from <file|->
+harness verdict check --require <name>[,<name>...] [--json]
 ```
 
 ## Sync and async rules
@@ -191,6 +193,20 @@ that nothing else loads, the token goes only in the request header, and redirect
 The workflow files, job names, the GitHub lookup, the exempt commit list, the ledger files and the
 scheduled due-date job stay in your repo: a due date turns red on a calendar day, so only a
 scheduled workflow that your repo wires catches it.
+
+## Reviewer verdicts (`harness verdict`, `@noctcore/harness/verdict`)
+
+A review verdict only counts for the code it read. `harness verdict record` takes the LAST line of a
+reviewer's output that is exactly `VERDICT: <TOKEN>` (upper case; no token is an error and writes
+nothing) and stores it as `<dir>/<branch>/<reviewer>.json` with the commit and a content
+fingerprint of the tree. `harness verdict check --require a,b` passes only when each required
+reviewer's record has an accepting token (`verdict.accept` in `.noctcore/harness.json`, default
+`MERGE` and `PASS`) and its commit and fingerprint equal the current tree: `failed` for a rejecting
+token or a tree that moved (a new commit, an edit, an untracked file), `blocked` for no record.
+Exit 0, 1 or 2 (blocked wins), `--json` for a document. `--dir` names the verdict directory
+(`verdict.dir`; keep it gitignored) and `--repo` the repository. `treeFingerprint(cwd)`,
+`parseVerdict` and the check are exported from `@noctcore/harness/verdict`. No network. See the
+[reviewer verdicts guide](https://noctcore.github.io/harness/guides/verdict/).
 
 ## Release notes (`harness release-notes`, `@noctcore/harness/release-notes`)
 

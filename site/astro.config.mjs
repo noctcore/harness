@@ -106,6 +106,7 @@ export default defineConfig({
             { label: 'Diff budget', link: '/guides/diff-budget/' },
             { label: 'Mutation testing', link: '/guides/mutation-testing/' },
             { label: 'Release notes', link: '/guides/release-notes/' },
+            { label: 'Reviewer verdicts', link: '/guides/verdict/' },
           ],
         },
         {
