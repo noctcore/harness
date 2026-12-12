@@ -26,7 +26,7 @@ harness lint-meta [--dir <path>] [--registry <path>]
 harness catalog [--dir <path>] [--registry <path>] [--out <path>] [--check]
 harness precompress <dir> [--never <path>...] [--min-length <n>] [--check]
 harness diff budget [--base <ref>] [--max-lines <n>] [--max-files <n>] [--json]
-harness diff guard [--base <ref>] [--json]
+harness diff guard --base <ref> [--json]
 harness verdict record --reviewer <name> [--model <id>] [--base <ref>] --from <file|->
 harness verdict check --require <name>[,<name>...] [--json]
 ```
@@ -262,8 +262,9 @@ files, reasons }`. It makes no network call. See the
 ## Diff guard (`harness diff guard`)
 
 A gate can be turned green without fixing anything: focus or skip a test, gut its assertions, add a
-suppression, or edit the gate's own config. `harness diff guard` reads the same range as the budget
-and reports each of those, by detector:
+suppression, or edit the gate's own config. `harness diff guard --base <ref>` reads the same range
+as the budget and reports each of those, by detector. `--base` is required: the guard never reads
+`diff.base`, because the branch it judges owns that manifest and could point it at `HEAD`.
 
 | Detector | Fires on |
 |---|---|
@@ -281,7 +282,7 @@ Diff-Guard: gate-config .noctcore/harness.json: this task adds the typecheck ste
 
 It covers only that detector and only paths the glob matches. A trailer with no reason, an unknown
 detector or a bad glob is itself a finding (`bad-trailer`). The result is `passed` (exit 0),
-`failed` (exit 1, any unacknowledged finding) or `blocked` (exit 2: a bad ref, a git failure, an
+`failed` (exit 1, any unacknowledged finding) or `blocked` (exit 2: no `--base`, a bad ref, a git failure, an
 unreadable manifest). `--json` prints `{ status, base, mergeBase, head, findings, reasons }`; every
 finding has `detector`, `file`, `line`, `text`, `message` and `acknowledged`. `diff.guard` lists
 (`protected`, `testFiles`, `sourceFiles`, `assertions`) add to the defaults and cannot remove one;
