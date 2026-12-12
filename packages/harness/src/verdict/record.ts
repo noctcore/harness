@@ -31,19 +31,21 @@ export function isValidReviewer(name: string): boolean {
 }
 
 /**
- * One safe directory segment for a branch (or `HEAD`). A name that is not
- * already safe has its unsafe runs turned into `-` and an 8 hex digit hash of
- * the original appended, so `feat/x` and `feat-x` stay two directories.
+ * One safe directory segment for a branch (or `HEAD`): the branch with its unsafe runs turned
+ * into `-` and lower-cased (for reading only), then a 12 hex digit hash of the exact original
+ * name. The hash is always appended, so no name can equal another name's segment (`feat/x` and
+ * a branch called like its cleaned form), and it is lower-case hex of the exact name, so two
+ * names that differ only by case stay apart even on a case-insensitive file system.
  */
 export function branchSegment(branch: string): string {
   const cleaned = branch
     .replace(/[^A-Za-z0-9._-]+/gu, '-')
     .replace(/^[.-]+/u, '')
     .replace(/\.\.+/gu, '.')
-    .slice(0, 80);
-  if (cleaned === branch && cleaned !== '') return cleaned;
-  const tag = createHash('sha256').update(branch).digest('hex').slice(0, 8);
-  return cleaned === '' ? `branch-${tag}` : `${cleaned}-${tag}`;
+    .slice(0, 80)
+    .toLowerCase();
+  const tag = createHash('sha256').update(branch).digest('hex').slice(0, 12);
+  return `${cleaned === '' ? 'branch' : cleaned}-${tag}`;
 }
 
 /** The record file for a reviewer on a branch, or an error when it would leave `dir`. */

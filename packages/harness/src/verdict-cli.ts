@@ -119,7 +119,7 @@ Usage:
   harness verdict check --require <name>[,<name>...] [--json]
 
 record reads a reviewer's output (a file, or - for stdin), takes its LAST line that is
-exactly \`VERDICT: <TOKEN>\` and writes <dir>/<branch>/<reviewer>.json with the token, the
+exactly \`VERDICT: <TOKEN>\` and writes <dir>/<branch-folder>/<reviewer>.json with the token, the
 commit and a content fingerprint of the tree (every tracked and untracked, not ignored file).
 The match is strict: the token is upper case (letters, digits, underscore), trailing spaces are
 ignored, and \`VERDICT: merge\` or \`**VERDICT: MERGE**\` is not a verdict. Code fences and quotes
@@ -204,10 +204,13 @@ function resolveContext(args: VerdictArgs, io: VerdictIO): Context | { error: st
   // A directory named by the manifest is repo content: it must stay inside the repo.
   const inside = contained(repo, config.dir);
   if ('error' in inside) {
+    const atRoot = path.resolve(repo, config.dir) === repo;
     return {
       repo,
       dir: undefined,
-      dirProblem: `verdict.dir ${JSON.stringify(config.dir)} in the manifest is outside the repository`,
+      dirProblem: atRoot
+        ? `verdict.dir ${JSON.stringify(config.dir)} in the manifest is the repository root itself; name a folder inside the repository`
+        : `verdict.dir ${JSON.stringify(config.dir)} in the manifest is outside the repository`,
       accept: config.accept,
     };
   }
