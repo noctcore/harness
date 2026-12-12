@@ -64,7 +64,7 @@ do. See [Release notes](/harness/guides/release-notes/).
 against the `diff.budget` key of the manifest. It takes `--base <ref>` (default `diff.base`),
 `--max-lines <n>` and `--max-files <n>` (both override the manifest), `--json` and `--dir`. It exits
 0 within budget (equal to a limit passes), 1 over budget and 2 when blocked: no budget configured, a
-bad ref or no merge base, an unreadable manifest, or a usage error. It makes no network call. See
+bad ref or no merge base, a git older than 2.40, an unreadable manifest (a default manifest under both `.noctcore/` and `.nightcore/`, or a newer `schemaVersion`, is blocked here, not exit 1 as it is for `check`), or a usage error. It always reads the default manifest: `--manifest` is not accepted. It makes no network call. See
 [Diff budget](/harness/guides/diff-budget/).
 
 ## Exit codes
@@ -72,7 +72,7 @@ bad ref or no merge base, an unreadable manifest, or a usage error. It makes no 
 | Code | Meaning |
 |---|---|
 | `0` | Every check or rule passed, or nothing is configured to enforce. |
-| `1` | A check failed, a rule reported a critical violation or threw, a manifest or registry named with a flag was unusable, a default file exists under both `.noctcore/` and `.nightcore/`, the manifest requires a newer runner, `catalog --check` found the catalog stale, or `precompress` had nothing to write or its `--check` found a problem, or `diff budget` found the diff over budget. |
+| `1` | A check failed, a rule reported a critical violation or threw, a manifest or registry named with a flag was unusable, a default file exists under both `.noctcore/` and `.nightcore/`, the manifest requires a newer runner, `catalog --check` found the catalog stale, or `precompress` had nothing to write or its `--check` found a problem, or `diff budget` found the diff over budget (a both-manifests conflict is `2` for `diff budget`, see above). |
 | `2` | A usage error, such as an unknown command, `precompress` without a directory, a `--min-length` that is not a whole number, or a `diff budget` that is blocked (no budget configured, a bad ref, no merge base). |
 
 Scripts built on `@noctcore/harness/pinned-tools` use their own codes through `exitCodeFor`: `0`
