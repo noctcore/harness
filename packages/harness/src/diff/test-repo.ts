@@ -39,13 +39,24 @@ export class TestRepo {
    * Commit files straight into the index, never through the working tree, so a path that
    * the OS cannot hold as a file name (a `"`, a tab or a newline, which Windows refuses)
    * still reaches git: `hash-object -w`, `update-index --cacheinfo`, then a commit.
+   *
+   * `core.protectNTFS=false` is scoped to these calls: Git for Windows enables it by default
+   * and then rejects such names in `update-index`. The repo is never checked out, so
+   * nothing else is affected.
    */
   commitBlobs(files: Readonly<Record<string, string>>, message = 'chore(repo): change'): string {
     for (const [path, content] of Object.entries(files)) {
       const sha = this.gitWithInput(content, 'hash-object', '-w', '--stdin');
-      this.git('update-index', '--add', '--cacheinfo', `100644,${sha},${path}`);
+      this.git(
+        '-c',
+        'core.protectNTFS=false',
+        'update-index',
+        '--add',
+        '--cacheinfo',
+        `100644,${sha},${path}`,
+      );
     }
-    this.git('commit', '-q', '-m', message);
+    this.git('-c', 'core.protectNTFS=false', 'commit', '-q', '-m', message);
     return this.git('rev-parse', 'HEAD');
   }
 
