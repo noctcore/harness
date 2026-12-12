@@ -143,6 +143,10 @@ export function parseUnifiedDiff(output: string): FileLines[] {
       sawHunk = false;
       sawModeLine = false;
     } else if (current === null) {
+      // A hunk with no file to belong to would drop its lines unseen: refuse it.
+      if (HUNK.test(line)) {
+        throw new Error(`a hunk before any "diff --git" file header: ${JSON.stringify(line)}`);
+      }
       continue;
     } else if (line.startsWith('new file mode ')) {
       current.change = 'added';
