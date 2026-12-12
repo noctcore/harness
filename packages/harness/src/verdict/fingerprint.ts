@@ -10,7 +10,7 @@
  */
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { closeSync, fstatSync, openSync, readFileSync } from 'node:fs';
+import { closeSync, constants, fstatSync, openSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 export interface IFileDigest {
@@ -62,9 +62,10 @@ export const nodeFingerprintDeps: IFingerprintDeps = {
     // that is read. A submodule, a directory, a dangling link or a path deleted
     // between the listing and the read is skipped rather than thrown on: the
     // point is to notice change, and both sides of a comparison skip the same way.
+    // O_NONBLOCK keeps a FIFO from blocking the open; Windows has neither the flag nor FIFOs.
     let fd: number;
     try {
-      fd = openSync(absolutePath, 'r');
+      fd = openSync(absolutePath, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
     } catch {
       return null;
     }

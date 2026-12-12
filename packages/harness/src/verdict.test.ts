@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
   copyFileSync,
@@ -160,6 +161,32 @@ describe('treeFingerprint', () => {
     writeIn(repo, 'real.txt', 'changed\n');
     expect(treeFingerprint(repo).fingerprint).not.toBe(withLink);
   });
+
+  test.skipIf(process.platform === 'win32')(
+    'skips a tracked path replaced by a FIFO instead of blocking on it (needs mkfifo, not on Windows)',
+    () => {
+      const repo = makeRepo();
+      const before = treeFingerprint(repo).fingerprint;
+      rmSync(path.join(repo, 'a.txt'));
+      expect(spawnSync('mkfifo', [path.join(repo, 'a.txt')]).status).toBe(0);
+      const script = `import { treeFingerprint } from ${JSON.stringify(
+        path.resolve(import.meta.dir, 'verdict/fingerprint.ts'),
+      )}; console.log(treeFingerprint(${JSON.stringify(repo)}).fingerprint);`;
+      // A child with a timeout, so a regression fails here instead of hanging the suite.
+      const child = spawnSync(process.execPath, ['-e', script], {
+        encoding: 'utf8',
+        timeout: 10_000,
+        killSignal: 'SIGKILL',
+      });
+      expect(child.error).toBeUndefined();
+      expect(child.status).toBe(0);
+      const fingerprint = child.stdout.trim();
+      expect(fingerprint).toHaveLength(64);
+      // The FIFO is skipped like any non-regular file, so the path drops out of the digest.
+      expect(fingerprint).not.toBe(before);
+    },
+    20_000,
+  );
 
   test('hashEntries ignores input order and skips nothing', () => {
     const a = { path: 'a', sha: '1' };
