@@ -1,0 +1,92 @@
+/**
+ * The verdict record and where it lives: `<dir>/<branch-or-head>/<reviewer>.json`,
+ * one file per reviewer per branch, replaced by each new `record`. The reviewer
+ * and the branch both come from the caller, so both are turned into ONE safe
+ * path segment before they touch a path, and the resulting path is checked to
+ * sit inside `<dir>` as a last line of defence.
+ */
+import { createHash } from 'node:crypto';
+import path from 'node:path';
+
+export const VERDICT_SCHEMA_VERSION = 1;
+
+export interface IVerdictRecord {
+  schemaVersion: 1;
+  reviewer: string;
+  model?: string;
+  verdict: string;
+  commit: string;
+  fingerprint: string;
+  base?: string;
+  recordedAt: string;
+  outputSha256: string;
+}
+
+/** A reviewer name that is already a safe single segment. */
+const REVIEWER_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/u;
+
+/** Whether `name` can be a reviewer (and so a file name) as is. */
+export function isValidReviewer(name: string): boolean {
+  return REVIEWER_NAME.test(name) && !name.includes('..');
+}
+
+/**
+ * One safe directory segment for a branch (or `HEAD`). A name that is not
+ * already safe has its unsafe runs turned into `-` and an 8 hex digit hash of
+ * the original appended, so `feat/x` and `feat-x` stay two directories.
+ */
+export function branchSegment(branch: string): string {
+  const cleaned = branch
+    .replace(/[^A-Za-z0-9._-]+/gu, '-')
+    .replace(/^[.-]+/u, '')
+    .replace(/\.\.+/gu, '.')
+    .slice(0, 80);
+  if (cleaned === branch && cleaned !== '') return cleaned;
+  const tag = createHash('sha256').update(branch).digest('hex').slice(0, 8);
+  return cleaned === '' ? `branch-${tag}` : `${cleaned}-${tag}`;
+}
+
+/** The record file for a reviewer on a branch, or an error when it would leave `dir`. */
+export function recordPath(
+  dir: string,
+  branch: string,
+  reviewer: string,
+): { path: string } | { error: string } {
+  if (!isValidReviewer(reviewer)) {
+    return {
+      error: `reviewer ${JSON.stringify(reviewer)} is not a plain name (letters, digits, dot, dash and underscore, at most 64, starting with a letter or digit)`,
+    };
+  }
+  const root = path.resolve(dir);
+  const file = path.resolve(root, branchSegment(branch), `${reviewer}.json`);
+  if (path.relative(root, file).startsWith('..') || path.isAbsolute(path.relative(root, file))) {
+    return { error: `${file} is outside ${root}` };
+  }
+  return { path: file };
+}
+
+/** Why a parsed JSON value is not a usable record, or `null` when it is one. */
+export function recordProblem(value: unknown): string | null {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    return 'it is not a JSON object';
+  }
+  const record = value as Record<string, unknown>;
+  if (record.schemaVersion !== VERDICT_SCHEMA_VERSION) {
+    return `its schemaVersion is not ${VERDICT_SCHEMA_VERSION}`;
+  }
+  for (const key of [
+    'reviewer',
+    'verdict',
+    'commit',
+    'fingerprint',
+    'recordedAt',
+    'outputSha256',
+  ]) {
+    if (typeof record[key] !== 'string' || record[key] === '') return `its ${key} is missing`;
+  }
+  return null;
+}
+
+export function serializeRecord(record: IVerdictRecord): string {
+  return `${JSON.stringify(record, null, 2)}\n`;
+}

@@ -40,6 +40,7 @@ import {
   legacyPathWarning,
 } from './paths.js';
 import { emptyPass, fixInstruction, runChecks, type SpawnFn } from './run.js';
+import { runVerdictCli, type VerdictIO } from './verdict-cli.js';
 import { nodePrecompressDeps } from './web-budget/node.js';
 import {
   checkPrecompressed,
@@ -79,6 +80,8 @@ export interface CliIO {
    * GitHub and npm calls; falls back to {@link importReleaseNotesEntry}.
    */
   loadReleaseNotesEntry?: () => Promise<ReleaseNotesEntry>;
+  /** The `verdict` command's own surface (clock, git, input); falls back to the real one. */
+  verdict?: Partial<Omit<VerdictIO, 'cwd' | 'stdout' | 'stderr'>>;
 }
 
 /** What `cli.ts` needs from the `release-notes` bundle (`release-notes-cli.ts` exports it). */
@@ -140,6 +143,8 @@ Usage:
                                  backfill, changelog (see \`harness release-notes --help\`)
   harness diff budget [--base <ref>] [--max-lines <n>] [--max-files <n>]
                                  Fail a branch whose diff is over its budget (see \`harness diff --help\`)
+  harness verdict <record|check> ...
+                                 Reviewer verdicts pinned to the tree they judged (see \`harness verdict --help\`)
 
 Options:
   --dir <path>        Target directory to operate in (default: current directory)
@@ -665,6 +670,15 @@ export function runCli(argv: string[], io: CliIO = nodeIO()): number | Promise<n
       argv.filter((_, i) => i !== parsed.commandIndex),
       io,
     );
+  }
+  if (parsed.command === 'verdict') {
+    const rest = argv.filter((_, i) => i !== parsed.commandIndex);
+    return runVerdictCli(rest, {
+      ...io.verdict,
+      cwd: io.cwd,
+      stdout: io.stdout,
+      stderr: io.stderr,
+    });
   }
   if (parsed.help) {
     io.stdout(HELP);
