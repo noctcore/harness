@@ -10,7 +10,7 @@
  */
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { readFileSync, statSync } from 'node:fs';
+import { closeSync, fstatSync, openSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 export interface IFileDigest {
@@ -58,14 +58,22 @@ export const nodeFingerprintDeps: IFingerprintDeps = {
     return out.split('\0').filter((entry) => entry !== '');
   },
   readFile(absolutePath) {
+    // Open once and ask the descriptor, so the file that is checked is the file
+    // that is read. A submodule, a directory, a dangling link or a path deleted
+    // between the listing and the read is skipped rather than thrown on: the
+    // point is to notice change, and both sides of a comparison skip the same way.
+    let fd: number;
     try {
-      // A submodule or a path deleted between the listing and the read is skipped
-      // rather than thrown on: the point is to notice change, and both sides of a
-      // comparison skip the same way.
-      if (!statSync(absolutePath).isFile()) return null;
-      return readFileSync(absolutePath);
+      fd = openSync(absolutePath, 'r');
     } catch {
       return null;
+    }
+    try {
+      return fstatSync(fd).isFile() ? readFileSync(fd) : null;
+    } catch {
+      return null;
+    } finally {
+      closeSync(fd);
     }
   },
   headCommit(cwd) {
