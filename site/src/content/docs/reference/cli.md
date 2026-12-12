@@ -15,8 +15,10 @@ harness precompress <dir> [options]
 harness ci affected-base ...   Decide the base a CI run diffs against, before any install
 harness release-notes <command> ...
                                Version, render, release and check changesets release notes
-harness diff budget [options]  Fail a branch whose diff is over its changed-lines or files budget
-harness diff guard [options]   Fail a branch that skips tests, guts assertions, adds suppressions
+harness diff budget --base <ref> [options]
+                               Fail a branch whose diff is over its changed-lines or files budget
+harness diff guard --base <ref> [options]
+                               Fail a branch that skips tests, guts assertions, adds suppressions
                                or edits a protected gate path
 harness verdict <record|check> ...
                                Reviewer verdicts pinned to the tree they judged
@@ -65,8 +67,9 @@ do. See [Release notes](/harness/guides/release-notes/).
 ## `harness diff budget`
 
 `diff budget` measures the branch (the merge base of `--base <ref>` and `HEAD`, up to `HEAD`)
-against the `diff.budget` key of the manifest committed at the merge base (at `HEAD` only when the
-merge base has none, reported as `budgetSource: "head"`), never the working tree. It requires
+against the `diff.budget` key of the first committed manifest that has one: the merge base
+(`budgetSource: "merge-base"`), then the tip of the `--base` ref (`"base"`, a branch forked before
+the budget landed), then `HEAD` (`"head"`, first adoption only); never the working tree. It requires
 `--base <ref>` and never reads `diff.base`, and takes `--max-lines <n>` and `--max-files <n>` (both
 override the manifest), `--json` and `--dir`. It exits
 0 within budget (equal to a limit passes), 1 over budget and 2 when blocked: no `--base`, no budget

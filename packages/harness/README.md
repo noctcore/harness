@@ -256,9 +256,11 @@ The result is `passed` (exit 0, equal to a limit passes), `failed` (exit 1) or `
 No `--base`, no budget configured, a bad ref, no merge base or an unreadable manifest is `blocked`
 with a reason, never a pass. `--json` prints `{ status, base, mergeBase, head, budgetSource, totals,
 limits, excluded, files, reasons }`. It makes no network call. `--base` is required and `diff.base` is
-never read. The budget comes from the manifest committed at the merge base, so a branch cannot raise
-its own limits or add an `exclude`; only when the merge base has no `diff.budget` (first adoption)
-is the manifest at `HEAD` read, reported as `budgetSource: "head"`. See the
+never read. The budget comes from the manifest committed at the merge base (an older, looser budget
+there is used as is), so a branch cannot raise its own limits or add an `exclude`. A branch forked
+before the budget landed gets the budget at the tip of the `--base` ref (`budgetSource: "base"`);
+only when neither has a `diff.budget` (first adoption) is the manifest at `HEAD` read
+(`budgetSource: "head"`, which CI should reject once a budget is committed). See the
 [diff budget guide](https://noctcore.github.io/harness/guides/diff-budget/).
 
 ## Diff guard (`harness diff guard`)
