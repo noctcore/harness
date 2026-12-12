@@ -6,6 +6,7 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -14,7 +15,7 @@ import path from 'node:path';
 import { afterAll, describe, expect, test } from 'bun:test';
 
 import { runCli } from './cli.js';
-import { hashEntries, treeFingerprint } from './verdict/fingerprint.js';
+import { hashEntries, nodeFingerprintDeps, treeFingerprint } from './verdict/fingerprint.js';
 import { cleanupRepos, git, makeRepo, writeIn } from './verdict/helpers.test-util.js';
 import { parseVerdict } from './verdict/parse.js';
 import { branchSegment, isValidReviewer, recordPath } from './verdict/record.js';
@@ -97,6 +98,20 @@ describe('parseVerdict', () => {
   });
 });
 
+/** The paths the fingerprint reads a regular file for. */
+function hashEntriesOf(repo: string): string[] {
+  const seen: string[] = [];
+  treeFingerprint(repo, {
+    ...nodeFingerprintDeps,
+    readFile(file) {
+      const bytes = nodeFingerprintDeps.readFile(file);
+      if (bytes !== null) seen.push(path.relative(repo, file));
+      return bytes;
+    },
+  });
+  return seen;
+}
+
 describe('treeFingerprint', () => {
   test('is stable across runs and moves with an untracked file', () => {
     const repo = makeRepo();
@@ -129,6 +144,21 @@ describe('treeFingerprint', () => {
       commit: 'unknown',
       fingerprint: 'b24c6a636f5a138258b9b9833909ea084d1edaa61032b18f94d00664b5b82d3d',
     });
+  });
+
+  test('follows a link to a file, skips a dangling link and a directory', () => {
+    const repo = makeRepo();
+    writeIn(repo, 'real.txt', 'content\n');
+    symlinkSync('real.txt', path.join(repo, 'link.txt'));
+    mkdirSync(path.join(repo, 'dir'));
+    const withLink = treeFingerprint(repo).fingerprint;
+    // The link is hashed by its target's bytes, under its own path.
+    expect(hashEntriesOf(repo)).toContain('link.txt');
+    symlinkSync('nowhere.txt', path.join(repo, 'dangling.txt'));
+    expect(hashEntriesOf(repo)).not.toContain('dangling.txt');
+    expect(treeFingerprint(repo).fingerprint).toBe(withLink);
+    writeIn(repo, 'real.txt', 'changed\n');
+    expect(treeFingerprint(repo).fingerprint).not.toBe(withLink);
   });
 
   test('hashEntries ignores input order and skips nothing', () => {
