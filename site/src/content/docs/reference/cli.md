@@ -15,6 +15,7 @@ harness precompress <dir> [options]
 harness ci affected-base ...   Decide the base a CI run diffs against, before any install
 harness release-notes <command> ...
                                Version, render, release and check changesets release notes
+harness diff budget [options]  Fail a branch whose diff is over its changed-lines or files budget
 ```
 
 `check` is the default command, so `npx harness` alone runs the checks.
@@ -57,13 +58,22 @@ on a failure and 2 on a usage error. Like `ci`, it is its own bundle: `version`,
 `backfill` may call the GitHub API and npm, with a timeout; `render`, `check` and `changelog` never
 do. See [Release notes](/harness/guides/release-notes/).
 
+## `harness diff budget`
+
+`diff budget` measures the branch (the merge base of `--base <ref>` and `HEAD`, up to `HEAD`)
+against the `diff.budget` key of the manifest. It takes `--base <ref>` (default `diff.base`),
+`--max-lines <n>` and `--max-files <n>` (both override the manifest), `--json` and `--dir`. It exits
+0 within budget (equal to a limit passes), 1 over budget and 2 when blocked: no budget configured, a
+bad ref or no merge base, an unreadable manifest, or a usage error. It makes no network call. See
+[Diff budget](/harness/guides/diff-budget/).
+
 ## Exit codes
 
 | Code | Meaning |
 |---|---|
 | `0` | Every check or rule passed, or nothing is configured to enforce. |
-| `1` | A check failed, a rule reported a critical violation or threw, a manifest or registry named with a flag was unusable, a default file exists under both `.noctcore/` and `.nightcore/`, the manifest requires a newer runner, `catalog --check` found the catalog stale, or `precompress` had nothing to write or its `--check` found a problem. |
-| `2` | A usage error, such as an unknown command, `precompress` without a directory, or a `--min-length` that is not a whole number. |
+| `1` | A check failed, a rule reported a critical violation or threw, a manifest or registry named with a flag was unusable, a default file exists under both `.noctcore/` and `.nightcore/`, the manifest requires a newer runner, `catalog --check` found the catalog stale, or `precompress` had nothing to write or its `--check` found a problem, or `diff budget` found the diff over budget. |
+| `2` | A usage error, such as an unknown command, `precompress` without a directory, a `--min-length` that is not a whole number, or a `diff budget` that is blocked (no budget configured, a bad ref, no merge base). |
 
 Scripts built on `@noctcore/harness/pinned-tools` use their own codes through `exitCodeFor`: `0`
 passed, `1` failed, `2` blocked. See [Pinned tools](/harness/guides/pinned-tools/#routes-and-verdicts).
