@@ -1,14 +1,9 @@
-import path from 'node:path';
-
-import { LEGACY_MANIFEST_RELATIVE_PATH, MANIFEST_RELATIVE_PATH } from '../paths.js';
-import { loadDiffConfig } from './config.js';
+import { committedPaths, loadCommittedDiffConfig } from './config.js';
 import {
   type DiffRange,
   type GitRunner,
-  readBlob,
   readLogOutput,
   readNumstatOutput,
-  readTreePaths,
   readUnifiedOutput,
   resolveRange,
 } from './git.js';
@@ -58,26 +53,6 @@ function message(error: unknown): string {
 }
 
 /**
- * The manifest files of `commit`, read from its tree (never the working tree, so neither an
- * uncommitted edit nor a symlinked config folder can change the rules). Only the two paths the
- * manifest loader reads, and only when the tree holds them as files.
- */
-function readCommittedManifests(
-  commit: string,
-  paths: ReadonlySet<string>,
-  run: GuardRun,
-): Map<string, string> | string {
-  const files = new Map<string, string>();
-  for (const rel of [MANIFEST_RELATIVE_PATH, LEGACY_MANIFEST_RELATIVE_PATH]) {
-    if (!paths.has(rel)) continue;
-    const blob = readBlob(commit, rel, run.dir, run.git);
-    if (!blob.ok) return `cannot read ${rel} at HEAD: ${blob.reason}`;
-    files.set(path.join(run.dir, rel), blob.stdout);
-  }
-  return files;
-}
-
-/**
  * Judge `merge-base..HEAD`: run the detectors, apply the `Diff-Guard` trailers of the range,
  * and fail on any finding left unacknowledged. The guard config comes from the manifest
  * committed at HEAD, the branch being judged; a branch that edits it changes a protected
@@ -97,13 +72,10 @@ export function runGuard(run: GuardRun): DiffGuardResult {
   const headSha = run.git(['rev-parse', '--verify', 'HEAD'], run.dir);
   if (!headSha.ok) return blocked(base, `cannot resolve HEAD: ${headSha.reason}`);
   const head = headSha.stdout.trim();
-  const tree = readTreePaths(head, run.dir, run.git);
-  if (!tree.ok) return blocked(base, tree.reason);
-  const paths = new Set(tree.stdout.split('\0').filter((entry) => entry !== ''));
-  const manifests = readCommittedManifests(head, paths, run);
-  if (typeof manifests === 'string') return blocked(base, manifests);
+  const paths = committedPaths(head, run.dir, run.git);
+  if (typeof paths === 'string') return blocked(base, paths);
 
-  const loaded = loadDiffConfig(run.dir, (file) => manifests.get(file) ?? null);
+  const loaded = loadCommittedDiffConfig(head, 'HEAD', paths, run.dir, run.git);
   if (loaded.kind === 'invalid') return blocked(base, loaded.reason);
   if (loaded.warning !== undefined) run.warn(loaded.warning);
   let rules: GuardRules;
