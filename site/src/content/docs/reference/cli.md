@@ -16,6 +16,8 @@ harness ci affected-base ...   Decide the base a CI run diffs against, before an
 harness release-notes <command> ...
                                Version, render, release and check changesets release notes
 harness diff budget [options]  Fail a branch whose diff is over its changed-lines or files budget
+harness verdict <record|check> ...
+                               Reviewer verdicts pinned to the tree they judged
 ```
 
 `check` is the default command, so `npx harness` alone runs the checks.
@@ -66,6 +68,16 @@ against the `diff.budget` key of the manifest. It takes `--base <ref>` (default 
 0 within budget (equal to a limit passes), 1 over budget and 2 when blocked: no budget configured, a
 bad ref or no merge base, a git older than 2.40, an unreadable manifest (a default manifest under both `.noctcore/` and `.nightcore/`, or a newer `schemaVersion`, is blocked here, not exit 1 as it is for `check`), or a usage error. It always reads the default manifest: `--manifest` is not accepted. It makes no network call. See
 [Diff budget](/harness/guides/diff-budget/).
+
+## `harness verdict`
+
+`verdict record --reviewer <name> [--model <id>] [--base <ref>] --from <file|->` stores the last
+`VERDICT: <TOKEN>` line of a reviewer's output with the commit and content fingerprint of the tree;
+`verdict check --require <name>[,<name>...] [--json]` passes only when each required reviewer's
+record accepts and still matches the tree. Here `--dir` names the verdict directory (default
+`verdict.dir` in the manifest) and `--repo` the repository. It exits 0 when done or all passed, 1
+on a missing token, a write failure or a failed reviewer, and 2 on a usage error or a blocked
+reviewer. It makes no network call. See [Reviewer verdicts](/harness/guides/verdict/).
 
 ## Exit codes
 
