@@ -88,6 +88,16 @@
         "default": "./dist/release-notes.cjs"
       }
     },
+    "./verdict": {
+      "import": {
+        "types": "./dist/verdict.d.ts",
+        "default": "./dist/verdict.js"
+      },
+      "require": {
+        "types": "./dist/verdict.d.cts",
+        "default": "./dist/verdict.cjs"
+      }
+    },
     "./changesets-changelog": {
       "import": {
         "types": "./dist/changesets-changelog.d.ts",
@@ -103,7 +113,7 @@
     "dist"
   ],
   "scripts": {
-    "build": "tsup src/cli.ts src/index.ts src/rules.ts src/pinned-tools.ts src/ci.ts src/web-budget.ts src/ci-cli.ts src/release-notes.ts src/release-notes-cli.ts src/changesets-changelog.ts --format esm,cjs --dts --clean",
+    "build": "tsup src/cli.ts src/index.ts src/rules.ts src/pinned-tools.ts src/ci.ts src/web-budget.ts src/ci-cli.ts src/release-notes.ts src/release-notes-cli.ts src/changesets-changelog.ts src/verdict.ts --format esm,cjs --dts --clean",
     "prepack": "npm run build",
     "check-types": "tsc --noEmit",
     "test": "bun test",
