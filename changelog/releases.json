@@ -1,6 +1,39 @@
 {
   "runs": [
     {
+      "id": "2026-12-12.3",
+      "date": "2026-12-12",
+      "packages": [{ "name": "@noctcore/harness", "version": "0.12.0" }],
+      "entries": [
+        {
+          "kind": "behaviour",
+          "packages": ["@noctcore/harness"],
+          "bump": "minor",
+          "summary": "`harness diff budget` now requires `--base` and reads its budget from the manifest committed at the merge base, so a branch cannot loosen it.",
+          "behaviourChange": "without `--base` the run is blocked (exit 2), and `diff.base` is never read (the key still loads). `diff.budget` (limits and `exclude`) comes from the manifest committed at the merge base, never the working tree or the branch's own commits; an older, looser budget at the fork point is used as is. When the merge base has no `diff.budget` (a branch forked before the budget landed), the manifest committed at the tip of the `--base` ref is read; only when that has none either (first adoption) is the manifest committed at HEAD read. The result reports which one as `budgetSource` (`merge-base`, `base` or `head`) and in a line of the text report. An invalid manifest at the source it reads is blocked, never skipped.",
+          "actionNeeded": "pass `--base <ref>` on every `harness diff budget` call that relied on `diff.base`, land a budget change on the base branch before the branches it should apply to, and once a budget is committed, have CI reject a result with `budgetSource: \"head\"`.",
+          "docs": "/guides/diff-budget/",
+          "body": "",
+          "pr": 74,
+          "issues": [70],
+          "commit": "f10c74d6e976065c73598015d421eb60b5243d47"
+        },
+        {
+          "kind": "fix",
+          "packages": ["@noctcore/harness"],
+          "bump": "patch",
+          "summary": "Treat verdict reviewer names as case-insensitive so `Gate` and `gate` share one record file on every OS.",
+          "behaviourChange": null,
+          "actionNeeded": null,
+          "docs": null,
+          "body": "The record file is named from the lower-cased reviewer, `check --require` matches the record's reviewer ignoring case, and the record keeps the name as given.\n\nA record written by 0.11.1 under an upper-case reviewer file name is not found on a case-sensitive file system (Linux); record it again.",
+          "pr": 72,
+          "issues": [71],
+          "commit": "b24e7b7acd2eeedb123d8a0171a63b524d7e1d30"
+        }
+      ]
+    },
+    {
       "id": "2026-12-12.2",
       "date": "2026-12-12",
       "packages": [{ "name": "@noctcore/harness", "version": "0.11.1" }],
