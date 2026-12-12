@@ -17,7 +17,8 @@ some-reviewer | harness verdict record --reviewer kirei-gate --from -
 
 `record` reads the reviewer's output and takes its **last** line that is exactly `VERDICT: <TOKEN>`.
 The match is strict: the token is upper case (letters, digits, underscore), trailing spaces are
-ignored, and `VERDICT: merge` or `**VERDICT: MERGE**` is not a verdict. Output without a verdict
+ignored, and `VERDICT: merge` or `**VERDICT: MERGE**` is not a verdict. A line inside a code fence or a quote is not understood as such, so a reviewer
+must end its output with the token line. Output without a verdict
 line is an error: it exits 1 and writes nothing, it never defaults to a pass.
 
 It writes `<dir>/<branch>/<reviewer>.json`, replacing the reviewer's earlier record for that branch:
@@ -50,11 +51,11 @@ harness verdict check --require kirei-gate,security --json
 
 For each required reviewer, from its record for the current branch:
 
-| Status | When |
-|---|---|
-| `passed` | The token is an accepting one and the record's `commit` and `fingerprint` both equal the current tree's. |
-| `failed` | The token is not accepting (`HOLD`, `FAIL`, ...), or the tree moved since (a new commit, or the same commit with other file content, including an untracked file), or the record is unusable. |
-| `blocked` | There is no record, or no verdict directory is configured. |
+| Status    | When                                                                                                                                                                                          |
+| --------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `passed`  | The token is an accepting one and the record's `commit` and `fingerprint` both equal the current tree's.                                                                                      |
+| `failed`  | The token is not accepting (`HOLD`, `FAIL`, ...), or the tree moved since (a new commit, or the same commit with other file content, including an untracked file), or the record is unusable. |
+| `blocked` | There is no record, or no verdict directory is configured.                                                                                                                                    |
 
 The exit code is `0` when every reviewer passed, `1` when one failed and `2` when one is blocked;
 the worst wins, so blocked outranks failed. A usage error also exits 2. `--json` prints one
@@ -67,7 +68,8 @@ document with the overall status, the tree, and each reviewer's status and reaso
 ```
 
 in `.noctcore/harness.json`. `dir` is relative to the repository root and `--dir` overrides it (a
-relative `--dir` is relative to the current directory). Without either, `record` is a usage error
+relative `--dir` is relative to the current directory). A `dir` from the manifest must resolve inside
+the repository (absolute or `..` paths are reported blocked); a `--dir` flag may point anywhere. Without either, `record` is a usage error
 and `check` reports every reviewer blocked. `accept` lists the tokens that pass; the default is
 `MERGE` and `PASS`. Note that `--dir` here names the verdict directory, not the repository: use
 `--repo <path>` to fingerprint another directory.

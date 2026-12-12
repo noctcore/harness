@@ -51,15 +51,22 @@ export function recordPath(
   dir: string,
   branch: string,
   reviewer: string,
+  segment: (branch: string) => string = branchSegment,
 ): { path: string } | { error: string } {
   if (!isValidReviewer(reviewer)) {
     return {
       error: `reviewer ${JSON.stringify(reviewer)} is not a plain name (letters, digits, dot, dash and underscore, at most 64, starting with a letter or digit)`,
     };
   }
+  return contained(dir, path.join(segment(branch), `${reviewer}.json`));
+}
+
+/** `rel` under `dir` as an absolute path, or an error when it would leave `dir`. */
+export function contained(dir: string, rel: string): { path: string } | { error: string } {
   const root = path.resolve(dir);
-  const file = path.resolve(root, branchSegment(branch), `${reviewer}.json`);
-  if (path.relative(root, file).startsWith('..') || path.isAbsolute(path.relative(root, file))) {
+  const file = path.resolve(root, rel);
+  const back = path.relative(root, file);
+  if (back === '' || back.startsWith('..') || path.isAbsolute(back)) {
     return { error: `${file} is outside ${root}` };
   }
   return { path: file };

@@ -672,6 +672,13 @@ export function runCli(argv: string[], io: CliIO = nodeIO()): number | Promise<n
     );
   }
   if (parsed.command === 'verdict') {
+    const before = argv.slice(0, parsed.commandIndex);
+    if (before.some((a) => a === '--dir' || a.startsWith('--dir='))) {
+      io.stderr(
+        'verdict: --dir before the command is not the repository. Use `harness verdict ... --repo <path>` for the repository and `--dir <path>` after `verdict` for the verdict directory.',
+      );
+      return 2;
+    }
     const rest = argv.filter((_, i) => i !== parsed.commandIndex);
     return runVerdictCli(rest, {
       ...io.verdict,

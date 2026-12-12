@@ -1,4 +1,13 @@
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import {
+  copyFileSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
@@ -31,7 +40,12 @@ function run(repo: string, argv: string[], extra: Partial<VerdictIO> = {}): Run 
   return { code, out, err };
 }
 
-function record(repo: string, reviewer: string, output: string, extra: string[] = []): Run {
+function record(
+  repo: string,
+  reviewer: string,
+  output: string | Buffer,
+  extra: string[] = [],
+): Run {
   const file = path.join(mkdtempSync(path.join(tmpdir(), 'harness-verdict-in-')), 'out.txt');
   writeFileSync(file, output, 'utf8');
   return run(repo, [
@@ -68,6 +82,10 @@ describe('parseVerdict', () => {
     expect(parseVerdict('the VERDICT: MERGE')).toBeNull();
     expect(parseVerdict('VERDICT:MERGE')).toBeNull();
     expect(parseVerdict('VERDICT: MERGE now')).toBeNull();
+  });
+
+  test('a token line inside a code fence still counts (documented, strict last line)', () => {
+    expect(parseVerdict('```\nVERDICT: MERGE\n```\n')).toBe('MERGE');
   });
 
   test('trailing spaces and CRLF are tolerated', () => {
@@ -142,6 +160,14 @@ describe('record paths', () => {
     }
   });
 
+  test('the containment check itself refuses a segment that escapes', () => {
+    for (const segment of ['..', '../x', '/abs', 'a/../..']) {
+      const target = recordPath(dir, 'main', 'rev', () => segment);
+      expect('error' in target).toBe(true);
+    }
+    expect('path' in recordPath(dir, 'main', 'rev', () => 'ok')).toBe(true);
+  });
+
   test('a reviewer that is a path, absolute or dotted is refused', () => {
     for (const name of ['../x', '..', '.', '/abs', 'a/b', 'a\\b', '', '.hidden', 'x..y', 'a b']) {
       expect(isValidReviewer(name)).toBe(false);
@@ -168,8 +194,19 @@ describe('verdict record', () => {
       commit: git(repo, 'rev-parse', 'HEAD'),
     });
     expect(rec.fingerprint).toBe(treeFingerprint(repo).fingerprint);
-    expect(rec.outputSha256).toMatch(/^[0-9a-f]{64}$/u);
     expect(Number.isNaN(Date.parse(rec.recordedAt))).toBe(false);
+  });
+
+  test('outputSha256 is the digest of the exact input bytes', () => {
+    const repo = makeRepo();
+    const bytes = Buffer.concat([
+      Buffer.from('notes \xff here\r\nVERDICT: MERGE   \r\n\r\n  \n', 'latin1'),
+    ]);
+    expect(bytes.includes(0xff)).toBe(true);
+    expect(record(repo, 'gate', bytes).code).toBe(0);
+    const rec = JSON.parse(readFileSync(path.join(repo, '.verdicts', 'main', 'gate.json'), 'utf8'));
+    expect(rec.outputSha256).toBe(createHash('sha256').update(bytes).digest('hex'));
+    expect(rec.verdict).toBe('MERGE');
   });
 
   test('a missing token is an error and writes nothing', () => {
@@ -186,7 +223,7 @@ describe('verdict record', () => {
       repo,
       ['record', '--reviewer', 'gate', '--from', '-', '--dir', '.verdicts'],
       {
-        readInput: () => 'VERDICT: PASS\n',
+        readInput: () => Buffer.from('VERDICT: PASS\n'),
       },
     );
     expect(result.code).toBe(0);
@@ -208,7 +245,7 @@ describe('verdict record', () => {
       repo,
       ['record', '--reviewer', 'gate', '--from', 'x', '--dir', '.verdicts'],
       {
-        readInput: () => 'VERDICT: MERGE',
+        readInput: () => Buffer.from('VERDICT: MERGE'),
         branch: () => '../../outside',
       },
     );
@@ -221,7 +258,7 @@ describe('verdict record', () => {
   test('no directory anywhere is a usage error', () => {
     const repo = makeRepo();
     const result = run(repo, ['record', '--reviewer', 'gate', '--from', 'x'], {
-      readInput: () => 'VERDICT: MERGE',
+      readInput: () => Buffer.from('VERDICT: MERGE'),
     });
     expect(result.code).toBe(2);
     expect(result.err.join('\n')).toContain('verdict.dir');
@@ -328,6 +365,57 @@ describe('verdict check', () => {
     expect(check(repo, 'gate').code).toBe(1);
   });
 
+  describe('unusable records fail', () => {
+    const valid = {
+      schemaVersion: 1,
+      reviewer: 'gate',
+      verdict: 'MERGE',
+      commit: 'c',
+      fingerprint: 'f',
+      recordedAt: '2026-12-12T00:00:00.000Z',
+      outputSha256: 'a',
+    };
+    const cases: [string, unknown][] = [
+      ['wrong schemaVersion', { ...valid, schemaVersion: 2 }],
+      ['no reviewer', { ...valid, reviewer: undefined }],
+      ['no recordedAt', { ...valid, recordedAt: undefined }],
+      ['no outputSha256', { ...valid, outputSha256: undefined }],
+      ['an array', []],
+      ['null', null],
+    ];
+    for (const [name, value] of cases) {
+      test(name, () => {
+        const repo = makeRepo();
+        // Make the record otherwise match the tree so only its shape is wrong.
+        const tree = treeFingerprint(repo);
+        const body =
+          typeof value === 'object' && value !== null && !Array.isArray(value)
+            ? { ...value, commit: tree.commit, fingerprint: tree.fingerprint }
+            : value;
+        mkdirSync(path.join(repo, '.verdicts', 'main'), { recursive: true });
+        writeFileSync(
+          path.join(repo, '.verdicts', 'main', 'gate.json'),
+          JSON.stringify(body),
+          'utf8',
+        );
+        const result = check(repo, 'gate');
+        expect(result.code).toBe(1);
+        expect(result.out[0]).toContain('unusable');
+      });
+    }
+  });
+
+  test('a record copied from another reviewer fails', () => {
+    const repo = makeRepo();
+    record(repo, 'one', 'VERDICT: MERGE\n');
+    const dir = path.join(repo, '.verdicts', 'main');
+    copyFileSync(path.join(dir, 'one.json'), path.join(dir, 'two.json'));
+    expect(check(repo, 'one').code).toBe(0);
+    const result = check(repo, 'two');
+    expect(result.code).toBe(1);
+    expect(result.out[0]).toContain('belongs to reviewer');
+  });
+
   test('--json prints one document with every reviewer', () => {
     const repo = makeRepo();
     record(repo, 'one', 'VERDICT: PASS\n');
@@ -368,15 +456,42 @@ describe('manifest verdict section', () => {
     const repo = makeRepo();
     manifest(repo, { dir: '.verdicts', accept: ['SHIP'] });
     const rec = run(repo, ['record', '--reviewer', 'gate', '--from', 'x'], {
-      readInput: () => 'VERDICT: SHIP',
+      readInput: () => Buffer.from('VERDICT: SHIP'),
     });
     expect(rec.code).toBe(0);
     expect(run(repo, ['check', '--require', 'gate']).code).toBe(0);
     // MERGE is no longer an accepting token once accept is overridden.
     run(repo, ['record', '--reviewer', 'gate', '--from', 'x'], {
-      readInput: () => 'VERDICT: MERGE',
+      readInput: () => Buffer.from('VERDICT: MERGE'),
     });
     expect(run(repo, ['check', '--require', 'gate']).code).toBe(1);
+  });
+
+  test('a manifest dir outside the repository is blocked, absolute or with ..', () => {
+    for (const dir of ['../escape', '/tmp/escape', 'a/../../escape', '.']) {
+      const repo = makeRepo();
+      manifest(repo, { dir });
+      const checked = run(repo, ['check', '--require', 'gate']);
+      expect(checked.code).toBe(2);
+      expect(checked.out[0]).toContain('outside the repository');
+      const rec = run(repo, ['record', '--reviewer', 'gate', '--from', 'x'], {
+        readInput: () => Buffer.from('VERDICT: MERGE'),
+      });
+      expect(rec.code).toBe(2);
+    }
+  });
+
+  test('an explicit --dir may point outside the repository', () => {
+    const repo = makeRepo();
+    manifest(repo, { dir: '.verdicts' });
+    const outside = mkdtempSync(path.join(tmpdir(), 'harness-verdict-out-'));
+    const rec = run(repo, ['record', '--reviewer', 'gate', '--from', 'x', '--dir', outside], {
+      readInput: () => Buffer.from('VERDICT: MERGE'),
+    });
+    expect(rec.code).toBe(0);
+    expect(readdirSync(path.join(outside, 'main'))).toEqual(['gate.json']);
+    expect(run(repo, ['check', '--require', 'gate', '--dir', outside]).code).toBe(0);
+    rmSync(outside, { recursive: true, force: true });
   });
 
   test('an unusable section is a usage error', () => {
@@ -424,7 +539,7 @@ describe('harness verdict through the main CLI', () => {
       },
       stdout: (l: string) => out.push(l),
       stderr: (l: string) => out.push(l),
-      verdict: { readInput: () => 'VERDICT: MERGE' },
+      verdict: { readInput: () => Buffer.from('VERDICT: MERGE') },
     };
     expect(
       await runCli(
@@ -435,5 +550,13 @@ describe('harness verdict through the main CLI', () => {
     expect(await runCli(['verdict', '--dir', '.verdicts', 'check', '--require', 'g'], io)).toBe(0);
     expect(await runCli(['--help'], io)).toBe(0);
     expect(out.join('\n')).toContain('harness verdict <record|check>');
+    for (const argv of [
+      ['--dir', repo, 'verdict', 'check', '--require', 'g'],
+      [`--dir=${repo}`, 'verdict', 'check', '--require', 'g'],
+    ]) {
+      out.length = 0;
+      expect(await runCli(argv, io)).toBe(2);
+      expect(out.join('\n')).toContain('--repo');
+    }
   });
 });

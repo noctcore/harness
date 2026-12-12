@@ -197,7 +197,7 @@ scheduled workflow that your repo wires catches it.
 ## Reviewer verdicts (`harness verdict`, `@noctcore/harness/verdict`)
 
 A review verdict only counts for the code it read. `harness verdict record` takes the LAST line of a
-reviewer's output that is exactly `VERDICT: <TOKEN>` (upper case; no token is an error and writes
+reviewer's output that is exactly `VERDICT: <TOKEN>` (upper case, outside any code fence or quote; no token is an error and writes
 nothing) and stores it as `<dir>/<branch>/<reviewer>.json` with the commit and a content
 fingerprint of the tree. `harness verdict check --require a,b` passes only when each required
 reviewer's record has an accepting token (`verdict.accept` in `.noctcore/harness.json`, default

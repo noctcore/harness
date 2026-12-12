@@ -26,6 +26,7 @@ import { loadVerdictConfig } from './verdict/config.js';
 import { type ITreeFingerprint, treeFingerprint } from './verdict/fingerprint.js';
 import { parseVerdict } from './verdict/parse.js';
 import {
+  contained,
   type IVerdictRecord,
   recordPath,
   serializeRecord,
@@ -39,7 +40,7 @@ export interface VerdictIO {
   stdout: (line: string) => void;
   stderr: (line: string) => void;
   /** The text of a file, or `-` for stdin; throws when it cannot be read. */
-  readInput?: (from: string, cwd: string) => string;
+  readInput?: (from: string, cwd: string) => Buffer;
   /** Reads the manifest. */
   read?: FileReader;
   /** The current time, for `recordedAt`. */
@@ -121,7 +122,8 @@ record reads a reviewer's output (a file, or - for stdin), takes its LAST line t
 exactly \`VERDICT: <TOKEN>\` and writes <dir>/<branch>/<reviewer>.json with the token, the
 commit and a content fingerprint of the tree (every tracked and untracked, not ignored file).
 The match is strict: the token is upper case (letters, digits, underscore), trailing spaces are
-ignored, and \`VERDICT: merge\` or \`**VERDICT: MERGE**\` is not a verdict. No token is an error
+ignored, and \`VERDICT: merge\` or \`**VERDICT: MERGE**\` is not a verdict. Code fences and quotes
+are not understood: a reviewer must end its output with the token line. No token is an error
 and nothing is written. The reviewer is a plain name (letters, digits, dot, dash, underscore).
 
 check looks up each required reviewer's record for the current branch:
@@ -137,7 +139,7 @@ Options:
   --from <file|->     record: the reviewer's output; - reads stdin
   --require <names>   check: comma separated reviewers that must all pass
   --dir <path>        The verdict directory (default: verdict.dir in the manifest). Relative to the
-                      current directory. Keep it gitignored: a file in it that git lists would
+                      current directory; a manifest value must stay inside the repository. Keep it gitignored: a file in it that git lists would
                       change the fingerprint of the tree it judges.
   --repo <path>       The repository to fingerprint and read the manifest from (default: current directory)
   --json              check: print the result as JSON
@@ -151,8 +153,8 @@ Exit codes:
   1  record: no VERDICT token or a write failed; check: a reviewer failed
   2  a usage error, or (check) a reviewer is blocked; blocked wins over failed`;
 
-function defaultInput(from: string, cwd: string): string {
-  return from === '-' ? readFileSync(0, 'utf8') : readFileSync(path.resolve(cwd, from), 'utf8');
+function defaultInput(from: string, cwd: string): Buffer {
+  return from === '-' ? readFileSync(0) : readFileSync(path.resolve(cwd, from));
 }
 
 function defaultBranch(repo: string): string {
@@ -178,6 +180,8 @@ function defaultRead(absolutePath: string): string | null {
 interface Context {
   repo: string;
   dir: string | undefined;
+  /** Why the manifest's `verdict.dir` cannot be used, when it cannot. */
+  dirProblem: string | undefined;
   accept: readonly string[];
 }
 
@@ -186,13 +190,28 @@ function resolveContext(args: VerdictArgs, io: VerdictIO): Context | { error: st
   const repo = path.resolve(io.cwd, args.repo ?? '.');
   const config = loadVerdictConfig(repo, io.read ?? defaultRead, io.stderr);
   if ('error' in config) return config;
-  const dir =
-    args.dir !== undefined
-      ? path.resolve(io.cwd, args.dir)
-      : config.dir !== undefined
-        ? path.resolve(repo, config.dir)
-        : undefined;
-  return { repo, dir, accept: config.accept };
+  if (args.dir !== undefined) {
+    return {
+      repo,
+      dir: path.resolve(io.cwd, args.dir),
+      dirProblem: undefined,
+      accept: config.accept,
+    };
+  }
+  if (config.dir === undefined) {
+    return { repo, dir: undefined, dirProblem: undefined, accept: config.accept };
+  }
+  // A directory named by the manifest is repo content: it must stay inside the repo.
+  const inside = contained(repo, config.dir);
+  if ('error' in inside) {
+    return {
+      repo,
+      dir: undefined,
+      dirProblem: `verdict.dir ${JSON.stringify(config.dir)} in the manifest is outside the repository`,
+      accept: config.accept,
+    };
+  }
+  return { repo, dir: inside.path, dirProblem: undefined, accept: config.accept };
 }
 
 function runRecord(args: VerdictArgs, io: VerdictIO): number {
@@ -203,6 +222,10 @@ function runRecord(args: VerdictArgs, io: VerdictIO): number {
   const ctx = resolveContext(args, io);
   if ('error' in ctx) {
     io.stderr(`verdict: ${ctx.error}`);
+    return 2;
+  }
+  if (ctx.dirProblem !== undefined) {
+    io.stderr(`verdict: ${ctx.dirProblem}`);
     return 2;
   }
   if (ctx.dir === undefined) {
@@ -216,14 +239,14 @@ function runRecord(args: VerdictArgs, io: VerdictIO): number {
     return 2;
   }
 
-  let output: string;
+  let output: Buffer;
   try {
     output = (io.readInput ?? defaultInput)(args.from, io.cwd);
   } catch {
     io.stderr(`verdict: cannot read ${args.from}`);
     return 1;
   }
-  const token = parseVerdict(output);
+  const token = parseVerdict(output.toString('utf8'));
   if (token === null) {
     io.stderr('verdict: no line of the form `VERDICT: <TOKEN>` in the output; nothing recorded');
     return 1;
@@ -284,6 +307,9 @@ function runCheck(args: VerdictArgs, io: VerdictIO): number {
   const branch = (io.branch ?? defaultBranch)(ctx.repo);
 
   const results: IReviewerResult[] = required.map((reviewer) => {
+    if (ctx.dirProblem !== undefined) {
+      return { reviewer, status: 'blocked', reason: ctx.dirProblem };
+    }
     if (ctx.dir === undefined) {
       return {
         reviewer,
