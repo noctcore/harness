@@ -52,6 +52,13 @@ The limits live under `diff` in `.noctcore/harness.json`:
 override the manifest for one run. A limit left out is no limit on that axis, but at least one must
 be set.
 
+`diff budget` reads its limits and `diff.base` from the manifest **of the branch it measures**, as
+that branch has it at `HEAD`, so a branch can raise its own limits or point `diff.base` somewhere
+that hides its changes. Always pass `--base` explicitly in CI, and run `harness diff budget` together
+with [`harness diff guard`](/harness/guides/diff-guard/): its `gate-config` detector flags any edit
+to `.noctcore/**`, so a branch that loosens its own budget fails the guard until the change is
+acknowledged with a trailer.
+
 `exclude` globs are repo-relative with `/` separators and anchored at the repo root: `*` stays
 inside one path segment, `?` is one character, a `**` segment matches any number of folders
 (including none), and `{a,b}` alternates. `pnpm-lock.yaml` matches only the root lockfile; write

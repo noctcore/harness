@@ -199,7 +199,7 @@ scheduled workflow that your repo wires catches it.
 
 A review verdict only counts for the code it read. `harness verdict record` takes the LAST line of a
 reviewer's output that is exactly `VERDICT: <TOKEN>` (upper case, outside any code fence or quote; no token is an error and writes
-nothing) and stores it as `<dir>/<branch>/<reviewer>.json` with the commit and a content
+nothing) and stores it as `<dir>/<branch-folder>/<reviewer>.json` with the commit and a content
 fingerprint of the tree. `harness verdict check --require a,b` passes only when each required
 reviewer's record has an accepting token (`verdict.accept` in `.noctcore/harness.json`, default
 `MERGE` and `PASS`) and its commit and fingerprint equal the current tree: `failed` for a rejecting
@@ -256,7 +256,9 @@ harness diff budget --base origin/main --max-lines 800 # flags override the mani
 The result is `passed` (exit 0, equal to a limit passes), `failed` (exit 1) or `blocked` (exit 2).
 No budget configured, no base, a bad ref, no merge base or an unreadable manifest is `blocked` with
 a reason, never a pass. `--json` prints `{ status, base, mergeBase, head, totals, limits, excluded,
-files, reasons }`. It makes no network call. See the
+files, reasons }`. It makes no network call. It reads its limits and `diff.base` from the branch it
+measures, so pass `--base` and run it together with `diff guard`, whose `gate-config` detector flags an edit to
+`.noctcore/**`. See the
 [diff budget guide](https://noctcore.github.io/harness/guides/diff-budget/).
 
 ## Diff guard (`harness diff guard`)
