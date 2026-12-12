@@ -1,4 +1,8 @@
+import path from 'node:path';
+
 import { type FileReader, resolveDefaultManifest, resolveSchema } from '../manifest.js';
+import { LEGACY_MANIFEST_RELATIVE_PATH, MANIFEST_RELATIVE_PATH } from '../paths.js';
+import { type GitRunner, readBlob, readTreePaths } from './git.js';
 
 /** The `diff.budget` key of the manifest. */
 export interface DiffBudgetConfig {
@@ -25,7 +29,10 @@ export interface DiffGuardConfig {
 
 /** The `diff` key of `.noctcore/harness.json`. */
 export interface DiffConfig {
-  /** The base ref a diff command uses when `--base` is not given. */
+  /**
+   * Accepted so manifests written for 0.11 still load, and never read: the base ref always
+   * comes from `--base`, because the branch being measured could point this at `HEAD`.
+   */
   readonly base?: string;
   readonly budget?: DiffBudgetConfig;
   readonly guard?: DiffGuardConfig;
@@ -159,4 +166,54 @@ export function loadDiffConfig(dir: string, read: FileReader): DiffConfigOutcome
   const warning = found.kind === 'legacy' ? found.warning : undefined;
   const parsed = diff === undefined ? ({ kind: 'ok', config: {} } as const) : parseDiff(diff);
   return parsed.kind === 'ok' && warning !== undefined ? { ...parsed, warning } : parsed;
+}
+
+/** Every file path in the tree of `commit`, or why git could not list them. */
+export function committedPaths(
+  commit: string,
+  dir: string,
+  git: GitRunner,
+): ReadonlySet<string> | string {
+  const tree = readTreePaths(commit, dir, git);
+  if (!tree.ok) return tree.reason;
+  return new Set(tree.stdout.split('\0').filter((entry) => entry !== ''));
+}
+
+/**
+ * The manifest files of `commit`, read from its tree (never the working tree, so neither an
+ * uncommitted edit nor a symlinked config folder can change the rules). Only the two paths the
+ * manifest loader reads, and only when the tree holds them as files. `label` names the commit
+ * in a failure ("HEAD", "the merge base").
+ */
+function readCommittedManifests(
+  commit: string,
+  label: string,
+  paths: ReadonlySet<string>,
+  dir: string,
+  git: GitRunner,
+): Map<string, string> | string {
+  const files = new Map<string, string>();
+  for (const rel of [MANIFEST_RELATIVE_PATH, LEGACY_MANIFEST_RELATIVE_PATH]) {
+    if (!paths.has(rel)) continue;
+    const blob = readBlob(commit, rel, dir, git);
+    if (!blob.ok) return `cannot read ${rel} at ${label}: ${blob.reason}`;
+    files.set(path.join(dir, rel), blob.stdout);
+  }
+  return files;
+}
+
+/**
+ * {@link loadDiffConfig} over the manifest committed at `commit` (whose tree lists `paths`),
+ * with the same legacy fallback, conflict and schema gates.
+ */
+export function loadCommittedDiffConfig(
+  commit: string,
+  label: string,
+  paths: ReadonlySet<string>,
+  dir: string,
+  git: GitRunner,
+): DiffConfigOutcome {
+  const manifests = readCommittedManifests(commit, label, paths, dir, git);
+  if (typeof manifests === 'string') return { kind: 'invalid', reason: manifests };
+  return loadDiffConfig(dir, (file) => manifests.get(file) ?? null);
 }
