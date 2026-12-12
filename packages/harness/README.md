@@ -25,6 +25,7 @@ harness [check] [--dir <path>] [--manifest <path>] [--json] [--version] [--help]
 harness lint-meta [--dir <path>] [--registry <path>]
 harness catalog [--dir <path>] [--registry <path>] [--out <path>] [--check]
 harness precompress <dir> [--never <path>...] [--min-length <n>] [--check]
+harness diff budget [--base <ref>] [--max-lines <n>] [--max-files <n>] [--json]
 ```
 
 ## Sync and async rules
@@ -215,6 +216,31 @@ docs page's model, inline Markdown renderer and build check; it makes no network
 asks GitHub for PRs, issues and release dates when a token is there, with a timeout, from its own
 bundle; `render`, `check` and `changelog` work offline. See the
 [release notes guide](https://noctcore.github.io/harness/guides/release-notes/).
+
+## Diff budget (`harness diff budget`)
+
+A branch that grows far past its task is a scoping problem, not a defect: park it for a person
+instead of reviewing it. `harness diff budget` measures `git merge-base <base> HEAD` up to `HEAD`:
+changed lines are additions plus deletions, one row is one file, a rename is a delete plus an add,
+and a binary file counts one file and no lines. Files that match an `exclude` glob (lockfiles,
+generated code) are reported but not counted.
+
+```sh
+harness diff budget --base origin/main                 # limits from .noctcore/harness.json
+harness diff budget --base origin/main --max-lines 800 # flags override the manifest
+```
+
+```json
+{ "diff": { "base": "origin/main",
+            "budget": { "maxChangedLines": 800, "maxChangedFiles": 40,
+                        "exclude": ["pnpm-lock.yaml", "**/routeTree.gen.ts"] } } }
+```
+
+The result is `passed` (exit 0, equal to a limit passes), `failed` (exit 1) or `blocked` (exit 2).
+No budget configured, no base, a bad ref, no merge base or an unreadable manifest is `blocked` with
+a reason, never a pass. `--json` prints `{ status, base, mergeBase, head, totals, limits, excluded,
+files, reasons }`. It makes no network call. See the
+[diff budget guide](https://noctcore.github.io/harness/guides/diff-budget/).
 
 ## Web bundle budgets (`@noctcore/harness/web-budget`)
 
