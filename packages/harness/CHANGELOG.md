@@ -1,5 +1,13 @@
 # @noctcore/harness
 
+## 0.11.1
+
+Release notes for the publish run with this version, with every package it published and the full text of each entry: [2026-12-12.2](https://github.com/noctcore/harness/releases/tag/2026-12-12.2).
+
+### Patch Changes
+
+- Fix leftovers in `harness verdict` and `harness diff guard`: record folders are now `<branch>-<hash>`, and guard `.if` and alias checks need a test API receiver. ([#68](https://github.com/noctcore/harness/pull/68))
+
 ## 0.11.0
 
 Release notes for the publish run with this version, with every package it published and the full text of each entry: [2026-12-12](https://github.com/noctcore/harness/releases/tag/2026-12-12).

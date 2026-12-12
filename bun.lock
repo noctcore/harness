@@ -24,7 +24,7 @@
     },
     "packages/harness": {
       "name": "@noctcore/harness",
-      "version": "0.11.0",
+      "version": "0.11.1",
       "bin": {
         "harness": "./dist/cli.js",
       },
