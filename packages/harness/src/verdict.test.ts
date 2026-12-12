@@ -24,6 +24,16 @@ import { runVerdictCli, type VerdictIO } from './verdict-cli.js';
 
 afterAll(cleanupRepos);
 
+/** Whether this machine can make a FIFO (`mkfifo` on the path and a file system that holds one). */
+function canMakeFifo(): boolean {
+  const dir = mkdtempSync(path.join(tmpdir(), 'harness-fifo-probe-'));
+  try {
+    return spawnSync('mkfifo', [path.join(dir, 'probe')]).status === 0;
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
 interface Run {
   code: number;
   out: string[];
@@ -162,8 +172,8 @@ describe('treeFingerprint', () => {
     expect(treeFingerprint(repo).fingerprint).not.toBe(withLink);
   });
 
-  test.skipIf(process.platform === 'win32')(
-    'skips a tracked path replaced by a FIFO instead of blocking on it (needs mkfifo, not on Windows)',
+  test.skipIf(!canMakeFifo())(
+    'skips a tracked path replaced by a FIFO instead of blocking on it (needs mkfifo)',
     () => {
       const repo = makeRepo();
       const before = treeFingerprint(repo).fingerprint;
@@ -203,7 +213,32 @@ describe('record paths', () => {
     const seg = branchSegment('feat/verdict-record');
     expect(seg).not.toContain('/');
     expect(branchSegment('feat/x')).not.toBe(branchSegment('feat-x'));
-    expect(branchSegment('main')).toBe('main');
+    expect(branchSegment('main')).toMatch(/^main-[0-9a-f]{12}$/u);
+  });
+
+  test('two distinct branch names never share a record file', () => {
+    const names = [
+      'feat/x',
+      'feat-x',
+      branchSegment('feat/x'),
+      branchSegment(branchSegment('feat/x')),
+      'Main',
+      'main',
+      'MAIN',
+      'a/b',
+      'A/B',
+      'a-b',
+      '',
+      '/',
+      '.',
+    ];
+    const files = names.map((name) => {
+      const target = recordPath(dir, name, 'rev');
+      if ('error' in target) throw new Error(target.error);
+      return target.path;
+    });
+    // Compared as a case-insensitive file system would see them.
+    expect(new Set(files.map((file) => file.toLowerCase())).size).toBe(names.length);
   });
 
   test('traversal and absolute branch names stay inside the directory', () => {
@@ -239,7 +274,7 @@ describe('verdict record', () => {
     const repo = makeRepo();
     const result = record(repo, 'gate', 'VERDICT: MERGE\n', ['--model', 'm1', '--base', 'main']);
     expect(result.code).toBe(0);
-    const dir = path.join(repo, '.verdicts', 'main');
+    const dir = path.join(repo, '.verdicts', branchSegment('main'));
     expect(readdirSync(dir)).toEqual(['gate.json']);
     const rec = JSON.parse(readFileSync(path.join(dir, 'gate.json'), 'utf8'));
     expect(rec).toMatchObject({
@@ -261,7 +296,9 @@ describe('verdict record', () => {
     ]);
     expect(bytes.includes(0xff)).toBe(true);
     expect(record(repo, 'gate', bytes).code).toBe(0);
-    const rec = JSON.parse(readFileSync(path.join(repo, '.verdicts', 'main', 'gate.json'), 'utf8'));
+    const rec = JSON.parse(
+      readFileSync(path.join(repo, '.verdicts', branchSegment('main'), 'gate.json'), 'utf8'),
+    );
     expect(rec.outputSha256).toBe(createHash('sha256').update(bytes).digest('hex'));
     expect(rec.verdict).toBe('MERGE');
   });
@@ -406,15 +443,19 @@ describe('verdict check', () => {
 
   test('a corrupt record fails rather than passing', () => {
     const repo = makeRepo();
-    mkdirSync(path.join(repo, '.verdicts', 'main'), { recursive: true });
-    writeFileSync(path.join(repo, '.verdicts', 'main', 'gate.json'), '{not json', 'utf8');
+    mkdirSync(path.join(repo, '.verdicts', branchSegment('main')), { recursive: true });
+    writeFileSync(
+      path.join(repo, '.verdicts', branchSegment('main'), 'gate.json'),
+      '{not json',
+      'utf8',
+    );
     expect(check(repo, 'gate').code).toBe(1);
   });
 
   test('a record whose fields are edited to accept still needs the tree to match', () => {
     const repo = makeRepo();
     record(repo, 'gate', 'VERDICT: HOLD\n');
-    const file = path.join(repo, '.verdicts', 'main', 'gate.json');
+    const file = path.join(repo, '.verdicts', branchSegment('main'), 'gate.json');
     const rec = JSON.parse(readFileSync(file, 'utf8'));
     rec.verdict = 'MERGE';
     rec.fingerprint = 'f'.repeat(64);
@@ -449,9 +490,9 @@ describe('verdict check', () => {
           typeof value === 'object' && value !== null && !Array.isArray(value)
             ? { ...value, commit: tree.commit, fingerprint: tree.fingerprint }
             : value;
-        mkdirSync(path.join(repo, '.verdicts', 'main'), { recursive: true });
+        mkdirSync(path.join(repo, '.verdicts', branchSegment('main')), { recursive: true });
         writeFileSync(
-          path.join(repo, '.verdicts', 'main', 'gate.json'),
+          path.join(repo, '.verdicts', branchSegment('main'), 'gate.json'),
           JSON.stringify(body),
           'utf8',
         );
@@ -465,7 +506,7 @@ describe('verdict check', () => {
   test('a record copied from another reviewer fails', () => {
     const repo = makeRepo();
     record(repo, 'one', 'VERDICT: MERGE\n');
-    const dir = path.join(repo, '.verdicts', 'main');
+    const dir = path.join(repo, '.verdicts', branchSegment('main'));
     copyFileSync(path.join(dir, 'one.json'), path.join(dir, 'two.json'));
     expect(check(repo, 'one').code).toBe(0);
     const result = check(repo, 'two');
@@ -525,7 +566,7 @@ describe('manifest verdict section', () => {
   });
 
   test('a manifest dir outside the repository is blocked, absolute or with ..', () => {
-    for (const dir of ['../escape', '/tmp/escape', 'a/../../escape', '.']) {
+    for (const dir of ['../escape', '/tmp/escape', 'a/../../escape']) {
       const repo = makeRepo();
       manifest(repo, { dir });
       const checked = run(repo, ['check', '--require', 'gate']);
@@ -538,6 +579,18 @@ describe('manifest verdict section', () => {
     }
   });
 
+  test('a manifest dir that is the repository root says so, not that it is outside', () => {
+    for (const dir of ['.', './', 'a/..']) {
+      const repo = makeRepo();
+      manifest(repo, { dir });
+      const checked = run(repo, ['check', '--require', 'gate']);
+      expect(checked.code).toBe(2);
+      expect(checked.out[0]).toBe(
+        `blocked gate: verdict.dir ${JSON.stringify(dir)} in the manifest is the repository root itself; name a folder inside the repository`,
+      );
+    }
+  });
+
   test('an explicit --dir may point outside the repository', () => {
     const repo = makeRepo();
     manifest(repo, { dir: '.verdicts' });
@@ -546,7 +599,7 @@ describe('manifest verdict section', () => {
       readInput: () => Buffer.from('VERDICT: MERGE'),
     });
     expect(rec.code).toBe(0);
-    expect(readdirSync(path.join(outside, 'main'))).toEqual(['gate.json']);
+    expect(readdirSync(path.join(outside, branchSegment('main')))).toEqual(['gate.json']);
     expect(run(repo, ['check', '--require', 'gate', '--dir', outside]).code).toBe(0);
     rmSync(outside, { recursive: true, force: true });
   });
