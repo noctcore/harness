@@ -81,12 +81,13 @@ export const DEFAULT_ASSERTIONS = ['expect(', 'expect.', 'assert', 'toThrow', '.
  * `x['only'](`) are flagged on any receiver: a guard prefers a false positive, which a trailer
  * acknowledges, to a miss. The forms that are plain code far more often are flagged only when the
  * receiver is a test API (`it`, `test`, `describe`, `suite`, `context` or `bench`, with an `x` or
- * `f` prefix on the first five, then any chain as in `test.concurrent.only`): `.if(`, `.skipIf(`,
+ * `f` prefix on the first five, or `tap`, `tape`, `specify`, `QUnit`; optionally behind `vi.`,
+ * `vitest.`, `jest.`, `global.`, `globalThis.` or `Deno.`; then any chain as in `test.concurrent.only`): `.if(`, `.skipIf(`,
  * `.runIf(`, a bracket form that is not a call, and an alias at the end of a line. So `config.if(`,
  * `obj['skip']` as data and `x = opts.only,` are not findings.
  */
 const ARGS = String.raw`\((?:[^()]|\([^()]*\))*\)`;
-const TEST_API = String.raw`(?<![\w$.])(?:[xf]?(?:it|test|describe|suite|context)|bench)(?![\w$])(?:\.[\w$]+(?:\s*${ARGS})?)*?`;
+const TEST_API = String.raw`(?<![\w$.])(?:(?:vi|vitest|jest|global|globalThis|Deno)\.)?(?:[xf]?(?:it|test|describe|suite|context)|bench|tape?|specify|QUnit)(?![\w$])(?:\.[\w$]+(?:\s*${ARGS})?)*?`;
 
 const FOCUS_OR_SKIP: readonly RegExp[] = [
   /\.(?:only|skip|todo)\s*\(/u,
