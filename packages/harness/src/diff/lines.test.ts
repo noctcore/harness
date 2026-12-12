@@ -34,6 +34,9 @@ describe('parseUnifiedDiff', () => {
     expect(unified(repo)).toEqual([
       {
         path: 'a.txt',
+        change: 'modified',
+        binary: false,
+        modeOnly: false,
         removed: [{ line: 2, text: 'two' }],
         added: [
           { line: 2, text: 'TWO' },
@@ -63,7 +66,8 @@ describe('parseUnifiedDiff', () => {
     repo.write('bin.dat', new Uint8Array([0, 1, 2, 3, 0]));
     repo.commit();
     const byPath = Object.fromEntries(unified(repo).map((file) => [file.path, file]));
-    expect(Object.keys(byPath).sort()).toEqual(['gone.txt', 'new.txt', 'stay.txt']);
+    expect(Object.keys(byPath).sort()).toEqual(['bin.dat', 'gone.txt', 'new.txt', 'stay.txt']);
+    expect(byPath['bin.dat']?.binary).toBe(true);
     expect(byPath['gone.txt']?.removed.map((l) => l.text)).toEqual(['a', 'b']);
     expect(byPath['new.txt']?.added).toEqual([
       { line: 1, text: 'n1' },
@@ -90,8 +94,8 @@ describe('parseUnifiedDiff', () => {
   });
 
   test('throws on a hunk it cannot read instead of undercounting', () => {
-    expect(() => parseUnifiedDiff('diff --git a/x b/x\n@@ -1 +1 @@\n-a\n+b\n')).toThrow(
-      'a hunk before any file header',
+    expect(() => parseUnifiedDiff('diff --git a/x b/x\n@@ -1 +1 @@\n ctx\n')).toThrow(
+      'unreadable diff line inside a hunk',
     );
   });
 });

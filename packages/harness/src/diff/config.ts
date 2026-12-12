@@ -1,4 +1,4 @@
-import { type FileReader, resolveDefaultManifest } from '../manifest.js';
+import { type FileReader, resolveDefaultManifest, resolveSchema } from '../manifest.js';
 
 /** The `diff.budget` key of the manifest. */
 export interface DiffBudgetConfig {
@@ -97,7 +97,17 @@ export function loadDiffConfig(dir: string, read: FileReader): DiffConfigOutcome
   if (typeof value !== 'object' || value === null || Array.isArray(value)) {
     return { kind: 'invalid', reason: `${found.path} has no JSON object at its root` };
   }
-  const diff = (value as Record<string, unknown>).diff;
+  const root = value as Record<string, unknown>;
+  // The same gate as `check`: a manifest from a newer runner may mean something else by `diff`.
+  const schema = resolveSchema(root.schemaVersion);
+  if (schema.tooNew) {
+    const label = Number.isFinite(schema.found) ? String(schema.found) : 'an unrecognized value';
+    return {
+      kind: 'invalid',
+      reason: `${found.path} declares schemaVersion ${label}, which this runner does not understand: upgrade @noctcore/harness`,
+    };
+  }
+  const diff = root.diff;
   const warning = found.kind === 'legacy' ? found.warning : undefined;
   const parsed = diff === undefined ? ({ kind: 'ok', config: {} } as const) : parseDiff(diff);
   return parsed.kind === 'ok' && warning !== undefined ? { ...parsed, warning } : parsed;

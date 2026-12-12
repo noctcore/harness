@@ -22,6 +22,11 @@ The range is `git merge-base <base> HEAD` up to `HEAD`, read with `git diff --nu
 
 Equal to a limit passes; one over fails.
 
+The branch cannot change how it is measured: attributes are read from the merge-base tree
+(`git --attr-source`, git 2.40 or newer), so a `* -diff` in the branch's own `.gitattributes`
+does not turn text files into zero-line binaries, and diff or textconv drivers, `diff.noprefix` and
+`diff.relative` from the config are ignored.
+
 ## Configuring it
 
 The limits live under `diff` in `.noctcore/harness.json`:
@@ -59,7 +64,7 @@ too.
 |---|---|---|
 | `passed` | `0` | Within every limit. |
 | `failed` | `1` | Over a limit. The reason names which one. |
-| `blocked` | `2` | No budget configured, no base ref, a bad ref, no merge base (a shallow clone), an unreadable or malformed manifest, or a usage error. |
+| `blocked` | `2` | No budget configured, no base ref, a bad ref, no merge base (a shallow clone), a git older than 2.40, an unreadable or malformed manifest, a manifest with a newer `schemaVersion`, or a usage error. |
 
 A budget that is not configured is `blocked`, never a silent pass: a skipped check proves nothing.
 

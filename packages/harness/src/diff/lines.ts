@@ -5,32 +5,42 @@ export interface DiffLine {
   readonly text: string;
 }
 
-/** The added and removed lines of one file. A binary file or a mode-only change has none. */
+/**
+ * One file of the diff. The list holds EVERY `diff --git` block, so a file with no
+ * `---`/`+++` header is here too: a mode-only change (`chmod -x hook.sh`), a binary file
+ * and an empty file added or deleted. Such a file has no `added`/`removed` lines and says
+ * what it is through `binary`, `modeOnly` and `change`.
+ */
 export interface FileLines {
   /** The path in the new tree, or the old one for a deleted file. */
   readonly path: string;
+  readonly change: 'added' | 'deleted' | 'modified';
+  /** Git reports the file as binary: no lines are listed. */
+  readonly binary: boolean;
+  /** Only the file mode changed (`old mode`/`new mode`), with no content change. */
+  readonly modeOnly: boolean;
   readonly added: DiffLine[];
   readonly removed: DiffLine[];
 }
 
 const HUNK = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/u;
+const GIT_HEADER = 'diff --git ';
 
-/** Undo git's C-style quoting of a path (`"a/we\"ird"`), when it had to quote one. */
-function unquote(raw: string): string {
-  if (!(raw.startsWith('"') && raw.endsWith('"') && raw.length >= 2)) return raw;
+const ESCAPES: Readonly<Record<string, number>> = {
+  a: 7,
+  b: 8,
+  f: 12,
+  n: 10,
+  r: 13,
+  t: 9,
+  v: 11,
+  '"': 34,
+  '\\': 92,
+};
+
+/** Undo git's C-style quoting of one path: `\"`, `\\`, `\t`, `\n` and `\303\251` octal bytes. */
+function unquote(body: string): string {
   const bytes: number[] = [];
-  const body = raw.slice(1, -1);
-  const escapes: Record<string, number> = {
-    a: 7,
-    b: 8,
-    f: 12,
-    n: 10,
-    r: 13,
-    t: 9,
-    v: 11,
-    '"': 34,
-    '\\': 92,
-  };
   for (let i = 0; i < body.length; i += 1) {
     const ch = body[i] ?? '';
     if (ch !== '\\') {
@@ -43,88 +53,109 @@ function unquote(raw: string): string {
       i += 3;
       continue;
     }
-    const next = body[i + 1] ?? '';
-    bytes.push(escapes[next] ?? next.charCodeAt(0));
+    const code = ESCAPES[body[i + 1] ?? ''];
+    if (code === undefined) throw new Error(`unknown escape in a quoted diff path: ${body}`);
+    bytes.push(code);
     i += 1;
   }
   return Buffer.from(bytes).toString('utf8');
 }
 
-/** The path a `--- a/x` or `+++ b/x` header names, or null for `/dev/null`. */
-function headerPath(header: string, prefix: 'a/' | 'b/'): string | null {
-  // Git appends a TAB after a path that contains a space.
-  const raw = header.replace(/\t$/u, '');
-  const value = unquote(raw);
-  if (value === '/dev/null') return null;
-  return value.startsWith(prefix) ? value.slice(prefix.length) : value;
+/**
+ * The path of a `diff --git a/P b/P` line. The diff is read with `--no-renames` and
+ * explicit `a/` `b/` prefixes, so both sides name the same path: a quoted header is cut at
+ * the closing quote of the first path, an unquoted one by its length.
+ */
+function headerPath(rest: string): string {
+  if (rest.startsWith('"')) {
+    let end = 1;
+    while (end < rest.length && rest[end] !== '"') end += rest[end] === '\\' ? 2 : 1;
+    const first = unquote(rest.slice(1, end));
+    if (end >= rest.length || !first.startsWith('a/')) {
+      throw new Error(`unreadable diff header: ${GIT_HEADER}${rest}`);
+    }
+    return first.slice(2);
+  }
+  const length = (rest.length - 5) / 2;
+  const first = rest.slice(0, 2 + length);
+  if (
+    !Number.isInteger(length) ||
+    !first.startsWith('a/') ||
+    rest.slice(3 + length) !== `b/${first.slice(2)}`
+  ) {
+    throw new Error(`unreadable diff header: ${GIT_HEADER}${rest}`);
+  }
+  return first.slice(2);
 }
 
 /**
- * Parse the output of `git diff --unified=0 --no-renames` into the added and removed
- * lines of each file, with their line numbers (new file for an added line, old file for a
- * removed one).
+ * Parse the output of `git diff --unified=0 --no-renames` into one entry per file, with the
+ * added and removed lines and their line numbers (new file for an added line, old file for a
+ * removed one). There are no context lines at `--unified=0`; a hunk that has one throws.
  *
- * A file header (`--- a/x`, `+++ b/y`) is only read BEFORE a file's first hunk. Inside a
- * hunk the header's counts say exactly how many body lines follow, so a removed line whose
- * text starts with `--` (it reads `---...`) and an added one that starts with `++`
- * (`+++...`) are body lines, never a new file.
+ * The file comes from its `diff --git` line, never from `---`/`+++`. A hunk body is read by
+ * the counts in its `@@` header, so a removed line whose text starts with `--` (it reads
+ * `---...`) and an added one that starts with `++` (`+++...`) are body lines, never a header.
  */
 export function parseUnifiedDiff(output: string): FileLines[] {
-  const files: FileLines[] = [];
-  const lines = output.split('\n');
-  let current: FileLines | null = null;
-  let oldPath: string | null = null;
-  let inHeader = false;
+  const files: { -readonly [K in keyof FileLines]: FileLines[K] }[] = [];
+  let current: (typeof files)[number] | null = null;
+  let sawHunk = false;
+  let sawModeLine = false;
   let oldLeft = 0;
   let newLeft = 0;
   let oldLine = 0;
   let newLine = 0;
 
-  for (const line of lines) {
+  const finish = (): void => {
+    if (current !== null) current.modeOnly = sawModeLine && !sawHunk && !current.binary;
+  };
+
+  for (const line of output.split('\n')) {
     if (oldLeft > 0 || newLeft > 0) {
       if (line.startsWith('\\')) continue; // "\ No newline at end of file"
-      const sign = line[0];
       const text = line.slice(1);
-      if (sign === '-' && oldLeft > 0) {
+      if (line[0] === '-' && oldLeft > 0) {
         current?.removed.push({ line: oldLine, text });
         oldLine += 1;
         oldLeft -= 1;
-      } else if (sign === '+' && newLeft > 0) {
+      } else if (line[0] === '+' && newLeft > 0) {
         current?.added.push({ line: newLine, text });
         newLine += 1;
         newLeft -= 1;
-      } else if (sign === ' ') {
-        oldLine += 1;
-        newLine += 1;
-        oldLeft = Math.max(0, oldLeft - 1);
-        newLeft = Math.max(0, newLeft - 1);
       } else {
         throw new Error(`unreadable diff line inside a hunk: ${JSON.stringify(line)}`);
       }
       continue;
     }
 
-    if (line.startsWith('diff --git ')) {
-      current = null;
-      oldPath = null;
-      inHeader = true;
-      continue;
-    }
-    if (!inHeader) continue;
-    if (line.startsWith('--- ')) {
-      oldPath = headerPath(line.slice(4), 'a/');
-      continue;
-    }
-    if (line.startsWith('+++ ')) {
-      const path = headerPath(line.slice(4), 'b/') ?? oldPath;
-      if (path === null) throw new Error('a diff file header names no path');
-      current = { path, added: [], removed: [] };
+    if (line.startsWith(GIT_HEADER)) {
+      finish();
+      current = {
+        path: headerPath(line.slice(GIT_HEADER.length)),
+        change: 'modified',
+        binary: false,
+        modeOnly: false,
+        added: [],
+        removed: [],
+      };
       files.push(current);
+      sawHunk = false;
+      sawModeLine = false;
+    } else if (current === null) {
       continue;
-    }
-    const hunk = HUNK.exec(line);
-    if (hunk !== null) {
-      if (current === null) throw new Error(`a hunk before any file header: ${line}`);
+    } else if (line.startsWith('new file mode ')) {
+      current.change = 'added';
+    } else if (line.startsWith('deleted file mode ')) {
+      current.change = 'deleted';
+    } else if (line.startsWith('old mode ') || line.startsWith('new mode ')) {
+      sawModeLine = true;
+    } else if (line.startsWith('Binary files ') || line === 'GIT binary patch') {
+      current.binary = true;
+    } else {
+      const hunk = HUNK.exec(line);
+      if (hunk === null) continue;
+      sawHunk = true;
       oldLine = Number(hunk[1]);
       oldLeft = hunk[2] === undefined ? 1 : Number(hunk[2]);
       newLine = Number(hunk[3]);
@@ -134,5 +165,6 @@ export function parseUnifiedDiff(output: string): FileLines[] {
       if (newLeft === 0) newLine += 1;
     }
   }
+  finish();
   return files;
 }
