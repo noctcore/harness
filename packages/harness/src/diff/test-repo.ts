@@ -15,7 +15,11 @@ export class TestRepo {
   }
 
   git(...args: string[]): string {
-    const result = spawnSync('git', args, { cwd: this.dir, encoding: 'utf8' });
+    return this.gitWithInput(undefined, ...args);
+  }
+
+  private gitWithInput(input: string | undefined, ...args: string[]): string {
+    const result = spawnSync('git', args, { cwd: this.dir, encoding: 'utf8', input });
     if (result.status !== 0) throw new Error(`git ${args.join(' ')}: ${result.stderr}`);
     return result.stdout.trim();
   }
@@ -28,6 +32,20 @@ export class TestRepo {
   commit(message = 'chore(repo): change'): string {
     this.git('add', '-A');
     this.git('commit', '-q', '--allow-empty', '-m', message);
+    return this.git('rev-parse', 'HEAD');
+  }
+
+  /**
+   * Commit files straight into the index, never through the working tree, so a path that
+   * the OS cannot hold as a file name (a `"`, a tab or a newline, which Windows refuses)
+   * still reaches git: `hash-object -w`, `update-index --cacheinfo`, then a commit.
+   */
+  commitBlobs(files: Readonly<Record<string, string>>, message = 'chore(repo): change'): string {
+    for (const [path, content] of Object.entries(files)) {
+      const sha = this.gitWithInput(content, 'hash-object', '-w', '--stdin');
+      this.git('update-index', '--add', '--cacheinfo', `100644,${sha},${path}`);
+    }
+    this.git('commit', '-q', '-m', message);
     return this.git('rev-parse', 'HEAD');
   }
 

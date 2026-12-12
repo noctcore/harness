@@ -180,8 +180,8 @@ describe('the line reader lists every file of the diff', () => {
   test('paths git quotes: a double quote, a tab and a newline survive', () => {
     const repo = featureRepo();
     const names = ['we"ird.txt', 'tab\there.txt', 'new\nline.txt', 'sp ace.txt'];
-    for (const name of names) repo.write(name, 'one\n');
-    repo.commit();
+    // Straight into the index: Windows cannot create these as files.
+    repo.commitBlobs(Object.fromEntries(names.map((name) => [name, 'one\n'])));
     expect(
       unified(repo)
         .map((file) => file.path)
