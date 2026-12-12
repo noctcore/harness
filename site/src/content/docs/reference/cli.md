@@ -16,6 +16,8 @@ harness ci affected-base ...   Decide the base a CI run diffs against, before an
 harness release-notes <command> ...
                                Version, render, release and check changesets release notes
 harness diff budget [options]  Fail a branch whose diff is over its changed-lines or files budget
+harness diff guard [options]   Fail a branch that skips tests, guts assertions, adds suppressions
+                               or edits a protected gate path
 harness verdict <record|check> ...
                                Reviewer verdicts pinned to the tree they judged
 ```
@@ -69,6 +71,17 @@ against the `diff.budget` key of the manifest. It takes `--base <ref>` (default 
 bad ref or no merge base, a git older than 2.40, an unreadable manifest (a default manifest under both `.noctcore/` and `.nightcore/`, or a newer `schemaVersion`, is blocked here, not exit 1 as it is for `check`), or a usage error. It always reads the default manifest: `--manifest` is not accepted. It makes no network call. See
 [Diff budget](/harness/guides/diff-budget/).
 
+## `harness diff guard`
+
+`diff guard` reads the same range and reports four detectors: `focus-or-skip`, `new-suppression`,
+`gate-config` and `assertion-gutting`, plus `bad-trailer` for a `Diff-Guard` trailer it cannot use.
+It takes `--base <ref>` (default `diff.base`), `--json` and `--dir`. It exits 0 when every finding
+is acknowledged by a `Diff-Guard: <detector-id> <path-glob>: <reason>` trailer (or there is none), 1
+on any unacknowledged finding, and 2 when blocked: no base ref, a bad ref or no merge base, a git
+older than 2.40 or another git failure, an unreadable manifest or `diff.guard`, or a usage error
+(`--max-lines` and `--max-files` belong to `diff budget`). It makes no network call. See
+[Diff guard](/harness/guides/diff-guard/).
+
 ## `harness verdict`
 
 `verdict record --reviewer <name> [--model <id>] [--base <ref>] --from <file|->` stores the last
@@ -84,8 +97,8 @@ reviewer. It makes no network call. See [Reviewer verdicts](/harness/guides/verd
 | Code | Meaning |
 |---|---|
 | `0` | Every check or rule passed, or nothing is configured to enforce. |
-| `1` | A check failed, a rule reported a critical violation or threw, a manifest or registry named with a flag was unusable, a default file exists under both `.noctcore/` and `.nightcore/`, the manifest requires a newer runner, `catalog --check` found the catalog stale, or `precompress` had nothing to write or its `--check` found a problem, or `diff budget` found the diff over budget (a both-manifests conflict is `2` for `diff budget`, see above). |
-| `2` | A usage error, such as an unknown command, `precompress` without a directory, a `--min-length` that is not a whole number, or a `diff budget` that is blocked (no budget configured, a bad ref, no merge base). |
+| `1` | A check failed, a rule reported a critical violation or threw, a manifest or registry named with a flag was unusable, a default file exists under both `.noctcore/` and `.nightcore/`, the manifest requires a newer runner, `catalog --check` found the catalog stale, or `precompress` had nothing to write or its `--check` found a problem, or `diff budget` found the diff over budget, or `diff guard` found an unacknowledged finding (a both-manifests conflict is `2` for `diff budget` and `diff guard`, see above). |
+| `2` | A usage error, such as an unknown command, `precompress` without a directory, a `--min-length` that is not a whole number, or a `diff budget` or `diff guard` that is blocked (no budget configured, a bad ref, no merge base). |
 
 Scripts built on `@noctcore/harness/pinned-tools` use their own codes through `exitCodeFor`: `0`
 passed, `1` failed, `2` blocked. See [Pinned tools](/harness/guides/pinned-tools/#routes-and-verdicts).

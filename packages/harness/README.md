@@ -26,6 +26,7 @@ harness lint-meta [--dir <path>] [--registry <path>]
 harness catalog [--dir <path>] [--registry <path>] [--out <path>] [--check]
 harness precompress <dir> [--never <path>...] [--min-length <n>] [--check]
 harness diff budget [--base <ref>] [--max-lines <n>] [--max-files <n>] [--json]
+harness diff guard [--base <ref>] [--json]
 harness verdict record --reviewer <name> [--model <id>] [--base <ref>] --from <file|->
 harness verdict check --require <name>[,<name>...] [--json]
 ```
@@ -257,6 +258,35 @@ No budget configured, no base, a bad ref, no merge base or an unreadable manifes
 a reason, never a pass. `--json` prints `{ status, base, mergeBase, head, totals, limits, excluded,
 files, reasons }`. It makes no network call. See the
 [diff budget guide](https://noctcore.github.io/harness/guides/diff-budget/).
+
+## Diff guard (`harness diff guard`)
+
+A gate can be turned green without fixing anything: focus or skip a test, gut its assertions, add a
+suppression, or edit the gate's own config. `harness diff guard` reads the same range as the budget
+and reports each of those, by detector:
+
+| Detector | Fires on |
+|---|---|
+| `focus-or-skip` | An added `.only(`, `.skip(`, `.todo(`, `xit(`, `xdescribe(`, `xtest(`, `fit(` or `fdescribe(` in a test file. |
+| `new-suppression` | An added `@ts-ignore`, `@ts-expect-error`, `@ts-nocheck`, `eslint-disable`, `as any` or coverage-ignore pragma (`istanbul`, `c8`, `v8`, `node:coverage`) in a non-test source file. |
+| `gate-config` | Any change under a protected path: `.noctcore/**` (and the legacy config folder) always, plus `diff.guard.protected`. Mode-only changes, binaries, additions and deletions count. |
+| `assertion-gutting` | A changed test file whose removed lines hold more assertion lines than its added ones, or a deleted test file whose source file still exists at HEAD. |
+
+A line that only moved inside a file (removed and added again with the same text) is not a finding.
+A commit in the range acknowledges a legitimate finding with a trailer:
+
+```
+Diff-Guard: gate-config .noctcore/harness.json: this task adds the typecheck step
+```
+
+It covers only that detector and only paths the glob matches. A trailer with no reason, an unknown
+detector or a bad glob is itself a finding (`bad-trailer`). The result is `passed` (exit 0),
+`failed` (exit 1, any unacknowledged finding) or `blocked` (exit 2: a bad ref, a git failure, an
+unreadable manifest). `--json` prints `{ status, base, mergeBase, head, findings, reasons }`; every
+finding has `detector`, `file`, `line`, `text`, `message` and `acknowledged`. `diff.guard` lists
+(`protected`, `testFiles`, `sourceFiles`, `assertions`) add to the defaults and cannot remove one.
+It makes no network call. See the
+[diff guard guide](https://noctcore.github.io/harness/guides/diff-guard/).
 
 ## Web bundle budgets (`@noctcore/harness/web-budget`)
 

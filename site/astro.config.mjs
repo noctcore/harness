@@ -104,6 +104,7 @@ export default defineConfig({
             { label: 'CI helpers', link: '/guides/ci-helpers/' },
             { label: 'Web bundle budgets', link: '/guides/web-budget/' },
             { label: 'Diff budget', link: '/guides/diff-budget/' },
+            { label: 'Diff guard', link: '/guides/diff-guard/' },
             { label: 'Mutation testing', link: '/guides/mutation-testing/' },
             { label: 'Release notes', link: '/guides/release-notes/' },
             { label: 'Reviewer verdicts', link: '/guides/verdict/' },
