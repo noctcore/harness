@@ -19,7 +19,7 @@ export interface DiffIO {
 
 export const DIFF_USAGE = `Usage:
   harness diff budget [--base <ref>] [--max-lines <n>] [--max-files <n>] [--json] [--dir <path>]
-  harness diff guard [--base <ref>] [--json] [--dir <path>]
+  harness diff guard --base <ref> [--json] [--dir <path>]
 
 Both read the branch as the merge-base of <ref> and HEAD, up to HEAD, with renames read as a
 delete plus an add.
@@ -46,7 +46,9 @@ guard flags what turns a red gate green without fixing anything, by detector:
   detector or a bad glob is itself a finding (bad-trailer).
 
 Options:
-  --base <ref>      The branch to measure against (default: diff.base in the manifest)
+  --base <ref>      The branch to measure against. budget: defaults to diff.base in the
+                    manifest. guard: required, and diff.base is never read (the branch
+                    being judged could point it at HEAD and hide its own changes)
   --max-lines <n>   budget: limit on changed lines (overrides diff.budget.maxChangedLines)
   --max-files <n>   budget: limit on changed files (overrides diff.budget.maxChangedFiles)
   --json            Print the machine-readable result instead of the report

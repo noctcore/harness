@@ -143,7 +143,7 @@ Usage:
                                  backfill, changelog (see \`harness release-notes --help\`)
   harness diff budget [--base <ref>] [--max-lines <n>] [--max-files <n>]
                                  Fail a branch whose diff is over its budget (see \`harness diff --help\`)
-  harness diff guard [--base <ref>]
+  harness diff guard --base <ref>
                                  Fail a branch that skips tests, guts assertions, adds suppressions
                                  or edits a protected gate path (see \`harness diff --help\`)
   harness verdict <record|check> ...

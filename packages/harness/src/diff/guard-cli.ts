@@ -81,29 +81,31 @@ function readCommittedManifests(
  * Judge `merge-base..HEAD`: run the detectors, apply the `Diff-Guard` trailers of the range,
  * and fail on any finding left unacknowledged. The guard config comes from the manifest
  * committed at HEAD, the branch being judged; a branch that edits it changes a protected
- * path, so that edit is a `gate-config` finding of its own. Never throws: a git, manifest or
- * parse problem is `blocked`.
+ * path, so that edit is a `gate-config` finding of its own. The base ref is never read from
+ * that manifest: a branch whose own `diff.base` named HEAD would judge an empty range and hide
+ * every finding, its manifest edit included. Without `--base` the run is `blocked`. Never
+ * throws: a git, manifest or parse problem is `blocked`.
  */
 export function runGuard(run: GuardRun): DiffGuardResult {
-  const headSha = run.git(['rev-parse', '--verify', 'HEAD'], run.dir);
-  if (!headSha.ok) return blocked(run.base ?? null, `cannot resolve HEAD: ${headSha.reason}`);
-  const head = headSha.stdout.trim();
-  const tree = readTreePaths(head, run.dir, run.git);
-  if (!tree.ok) return blocked(run.base ?? null, tree.reason);
-  const paths = new Set(tree.stdout.split('\0').filter((entry) => entry !== ''));
-  const manifests = readCommittedManifests(head, paths, run);
-  if (typeof manifests === 'string') return blocked(run.base ?? null, manifests);
-
-  const loaded = loadDiffConfig(run.dir, (file) => manifests.get(file) ?? null);
-  if (loaded.kind === 'invalid') return blocked(run.base ?? null, loaded.reason);
-  if (loaded.warning !== undefined) run.warn(loaded.warning);
-  const base = run.base ?? loaded.config.base;
+  const base = run.base;
   if (base === undefined) {
     return blocked(
       null,
-      'no base ref: pass --base <ref> or set diff.base in .noctcore/harness.json',
+      'no base ref: pass --base <ref> (diff guard never takes diff.base from the branch it judges)',
     );
   }
+  const headSha = run.git(['rev-parse', '--verify', 'HEAD'], run.dir);
+  if (!headSha.ok) return blocked(base, `cannot resolve HEAD: ${headSha.reason}`);
+  const head = headSha.stdout.trim();
+  const tree = readTreePaths(head, run.dir, run.git);
+  if (!tree.ok) return blocked(base, tree.reason);
+  const paths = new Set(tree.stdout.split('\0').filter((entry) => entry !== ''));
+  const manifests = readCommittedManifests(head, paths, run);
+  if (typeof manifests === 'string') return blocked(base, manifests);
+
+  const loaded = loadDiffConfig(run.dir, (file) => manifests.get(file) ?? null);
+  if (loaded.kind === 'invalid') return blocked(base, loaded.reason);
+  if (loaded.warning !== undefined) run.warn(loaded.warning);
   let rules: GuardRules;
   try {
     rules = guardRules(loaded.config.guard);
