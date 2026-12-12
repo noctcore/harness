@@ -6,11 +6,18 @@ import { lines, TestRepo } from './test-repo.js';
 
 const repos: TestRepo[] = [];
 
-/** A repo whose `main` holds a base commit and whose `feature` branch is checked out. */
-function repoWithFeature(): TestRepo {
+/**
+ * A repo whose `main` holds a base commit and whose `feature` branch is checked out. The
+ * budget is read from the manifest committed at the merge base, so a `diff` key given here
+ * goes into that base commit.
+ */
+function repoWithFeature(diff?: unknown): TestRepo {
   const repo = new TestRepo();
   repos.push(repo);
   repo.write('base.txt', 'base\n');
+  if (diff !== undefined) {
+    repo.write('.noctcore/harness.json', JSON.stringify({ checks: [], diff }));
+  }
   repo.commit('chore(repo): base');
   repo.git('checkout', '-q', '-b', 'feature');
   return repo;
@@ -30,11 +37,6 @@ function run(repo: TestRepo, ...argv: string[]): { code: number; out: string[]; 
 function runJson(repo: TestRepo, ...argv: string[]): { code: number; result: DiffBudgetResult } {
   const { code, out } = run(repo, '--json', ...argv);
   return { code, result: JSON.parse(out.join('\n')) as DiffBudgetResult };
-}
-
-/** Written but left untracked, so the manifest is not itself a file of the measured diff. */
-function manifest(repo: TestRepo, diff: unknown): void {
-  repo.write('.noctcore/harness.json', JSON.stringify({ checks: [], diff }));
 }
 
 afterAll(() => {
@@ -120,17 +122,17 @@ describe('harness diff budget against a throwaway repo', () => {
   });
 
   test('exclude globs report a row without counting it, at any depth', () => {
-    repo.write('pnpm-lock.yaml', lines('lock', 500));
-    repo.write('apps/web/routeTree.gen.ts', lines('gen', 300));
-    repo.write('apps/api/src/@generated/schema.ts', lines('sch', 200));
-    repo.write('src/real.ts', lines('r', 5));
-    repo.commit();
-    manifest(repo, {
+    const repo = repoWithFeature({
       budget: {
         maxChangedLines: 5,
         exclude: ['**/routeTree.gen.ts', 'apps/api/src/@generated/**', 'pnpm-lock.yaml'],
       },
     });
+    repo.write('pnpm-lock.yaml', lines('lock', 500));
+    repo.write('apps/web/routeTree.gen.ts', lines('gen', 300));
+    repo.write('apps/api/src/@generated/schema.ts', lines('sch', 200));
+    repo.write('src/real.ts', lines('r', 5));
+    repo.commit();
     const { code, result } = runJson(repo, '--base', 'main');
     expect(code).toBe(0);
     expect(result.totals).toEqual({ lines: 5, files: 1 });
@@ -166,12 +168,15 @@ describe('harness diff budget against a throwaway repo', () => {
     expect(result.mergeBase).toBe(repo.git('rev-parse', 'main~1'));
   });
 
-  test('the base comes from diff.base when --base is absent, and --max-lines overrides the manifest', () => {
+  test('diff.base is never read, and --max-lines overrides the manifest', () => {
+    const repo = repoWithFeature({ base: 'main', budget: { maxChangedLines: 3 } });
     repo.write('a.txt', lines('x', 10));
     repo.commit();
-    manifest(repo, { base: 'main', budget: { maxChangedLines: 3 } });
-    expect(runJson(repo).code).toBe(1);
-    const overridden = runJson(repo, '--max-lines', '50');
+    const flagless = runJson(repo);
+    expect(flagless.code).toBe(2);
+    expect(flagless.result.reasons[0]).toContain('diff.base is never read');
+    expect(runJson(repo, '--base', 'main').code).toBe(1);
+    const overridden = runJson(repo, '--base', 'main', '--max-lines', '50');
     expect(overridden.code).toBe(0);
     expect(overridden.result.limits).toEqual({ maxChangedLines: 50, maxChangedFiles: null });
   });
@@ -183,14 +188,16 @@ describe('harness diff budget against a throwaway repo', () => {
     expect(flagless.code).toBe(2);
     expect(flagless.result.status).toBe('blocked');
     expect(flagless.result.reasons[0]).toContain('no diff budget is configured');
-    manifest(repo, { budget: { exclude: ['a.txt'] } });
-    expect(runJson(repo, '--base', 'main').code).toBe(2);
+    const excludeOnly = repoWithFeature({ budget: { exclude: ['a.txt'] } });
+    excludeOnly.write('a.txt', 'x\n');
+    excludeOnly.commit();
+    expect(runJson(excludeOnly, '--base', 'main').code).toBe(2);
   });
 
   test('no base is blocked', () => {
     const { code, result } = runJson(repo, '--max-lines', '10');
     expect(code).toBe(2);
-    expect(result.reasons[0]).toContain('no base ref');
+    expect(result.reasons[0]).toContain('no base ref: pass --base <ref>');
   });
 
   test('a bad ref and a missing merge base are blocked', () => {
@@ -214,10 +221,12 @@ describe('harness diff budget against a throwaway repo', () => {
   });
 
   test('an unreadable or malformed manifest is blocked', () => {
-    repo.write('.noctcore/harness.json', '{ not json');
-    expect(runJson(repo, '--base', 'main', '--max-lines', '10').code).toBe(2);
-    manifest(repo, { budget: { maxChangedLines: -1 } });
-    const bad = runJson(repo, '--base', 'main');
+    const unreadable = new TestRepo();
+    repos.push(unreadable);
+    unreadable.write('.noctcore/harness.json', '{ not json');
+    unreadable.commit('chore(repo): base');
+    expect(runJson(unreadable, '--base', 'main', '--max-lines', '10').code).toBe(2);
+    const bad = runJson(repoWithFeature({ budget: { maxChangedLines: -1 } }), '--base', 'main');
     expect(bad.code).toBe(2);
     expect(bad.result.reasons[0]).toContain('maxChangedLines');
   });

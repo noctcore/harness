@@ -224,13 +224,11 @@ describe('parseUnifiedDiff on quoted headers', () => {
 
 describe('limits and the manifest gate', () => {
   test('--max-files wins over the manifest maxChangedFiles', () => {
-    const repo = featureRepo();
+    const repo = featureRepo({
+      '.noctcore/harness.json': JSON.stringify({ diff: { budget: { maxChangedFiles: 1 } } }),
+    });
     for (const name of ['a', 'b', 'c']) repo.write(`${name}.txt`, 'x\n');
     repo.commit();
-    repo.write(
-      '.noctcore/harness.json',
-      JSON.stringify({ diff: { budget: { maxChangedFiles: 1 } } }),
-    );
     expect(budget(repo, ['--base', 'main']).code).toBe(1);
     const flagged = budget(repo, ['--base', 'main', '--max-files', '5']);
     expect(flagged.code).toBe(0);
@@ -238,18 +236,15 @@ describe('limits and the manifest gate', () => {
   });
 
   test('a manifest with a newer schemaVersion is blocked', () => {
-    const repo = featureRepo();
-    repo.write(
-      '.noctcore/harness.json',
-      JSON.stringify({ schemaVersion: 99, diff: { budget: { maxChangedLines: 1000 } } }),
-    );
-    const { code, result } = budget(repo, ['--base', 'main']);
+    const manifest = (schemaVersion: number) => ({
+      '.noctcore/harness.json': JSON.stringify({
+        schemaVersion,
+        diff: { budget: { maxChangedLines: 1000 } },
+      }),
+    });
+    const { code, result } = budget(featureRepo(manifest(99)), ['--base', 'main']);
     expect(code).toBe(2);
     expect(result.reasons[0]).toContain('schemaVersion');
-    repo.write(
-      '.noctcore/harness.json',
-      JSON.stringify({ schemaVersion: 1, diff: { budget: { maxChangedLines: 1000 } } }),
-    );
-    expect(budget(repo, ['--base', 'main']).code).toBe(0);
+    expect(budget(featureRepo(manifest(1)), ['--base', 'main']).code).toBe(0);
   });
 });

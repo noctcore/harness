@@ -796,6 +796,7 @@ describe('the verdict and diff guard commands run under plain node', () => {
   test('diff budget with no --base and no manifest is blocked, exit 2', () => {
     const res = runIn(emptyRepo(), ['diff', 'budget']);
     expect(res.status).toBe(2);
+    expect(res.out).toContain('no base ref: pass --base <ref>');
   });
 
   test('verdict check without --require is a usage error, exit 2', () => {
