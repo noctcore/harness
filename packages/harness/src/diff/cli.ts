@@ -37,7 +37,9 @@ The manifest (.noctcore/harness.json) key:
   exclude globs are repo-relative; excluded files are listed, not counted.
 
 Exit codes: 0 within budget (equal to a limit passes), 1 over budget, 2 blocked: no budget
-configured, a bad ref or no merge base, an unreadable manifest, or a usage error.`;
+configured, no base ref, a bad ref or no merge base, a git older than 2.40, an unreadable manifest (including
+both .noctcore/ and .nightcore/ ones, or a newer schemaVersion), or a usage error. --manifest is not
+accepted: the default manifest is always read.`;
 
 interface DiffArgs {
   readonly sub: string | undefined;

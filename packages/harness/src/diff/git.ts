@@ -33,7 +33,7 @@ export const nodeGit: GitRunner = (args, cwd) => {
     const detail = result.stderr.trim();
     return {
       ok: false,
-      reason: `git ${args[0] ?? ''} failed${detail === '' ? '' : `: ${detail}`}`,
+      reason: `git ${args.find((arg) => !arg.startsWith('-') && !arg.includes('=')) ?? ''} failed${detail === '' ? '' : `: ${detail}`}`,
     };
   }
   return { ok: true, stdout: result.stdout };
@@ -46,17 +46,36 @@ export interface DiffRange {
   readonly head: string;
 }
 
+/** The oldest git that has `--attr-source`, which the readers need (see {@link diffArgs}). */
+const MIN_GIT = { major: 2, minor: 40 } as const;
+
+/** Whether `git --version` output is at least {@link MIN_GIT}; null when unreadable. */
+function gitVersionProblem(run: GitRunner, cwd: string): string | null {
+  const version = run(['--version'], cwd);
+  if (!version.ok) return `cannot read the git version: ${version.reason}`;
+  const match = /(\d+)\.(\d+)/u.exec(version.stdout);
+  if (match === null) {
+    return `cannot read the git version from ${JSON.stringify(version.stdout.trim())}; diff commands need git ${MIN_GIT.major}.${MIN_GIT.minor} or newer`;
+  }
+  const major = Number(match[1]);
+  const minor = Number(match[2]);
+  if (major > MIN_GIT.major || (major === MIN_GIT.major && minor >= MIN_GIT.minor)) return null;
+  return `diff commands need git ${MIN_GIT.major}.${MIN_GIT.minor} or newer (for --attr-source); this is git ${major}.${minor}`;
+}
+
 /**
  * Resolve `git merge-base <base> HEAD` and HEAD itself. A bad ref, no common ancestor
- * (or a shallow clone that lacks it) and a repo with no commit are all a failure the
- * caller reports as `blocked`, never a pass.
+ * (or a shallow clone that lacks it), a repo with no commit and a git too old for
+ * `--attr-source` are all a failure the caller reports as `blocked`, never a pass.
  */
 export function resolveRange(
   base: string,
   cwd: string,
   run: GitRunner = nodeGit,
 ): DiffRange | GitFailure {
-  const head = run(['rev-parse', '--verify', '--end-of-options', 'HEAD'], cwd);
+  const tooOld = gitVersionProblem(run, cwd);
+  if (tooOld !== null) return { ok: false, reason: tooOld };
+  const head = run(['rev-parse', '--verify', 'HEAD'], cwd);
   if (!head.ok) return { ok: false, reason: `cannot resolve HEAD: ${head.reason}` };
   const mergeBase = run(['merge-base', '--end-of-options', base, 'HEAD'], cwd);
   if (!mergeBase.ok) {
@@ -73,10 +92,35 @@ export function resolveRange(
 }
 
 /**
- * The flags both readers share: renames read as a delete plus an add, no external
- * diff driver or textconv from the repo's config, and no colour.
+ * The full argv of a `git diff` over `range`. The branch under measure must not decide
+ * how it is measured, so:
+ *  - `--attr-source=<mergeBase>` reads `.gitattributes` from the trusted merge-base tree: a
+ *    branch that adds `* -diff` cannot turn its text files into "binary" rows with no lines;
+ *  - `--no-ext-diff` and `--no-textconv` ignore any diff or textconv driver from the config;
+ *  - `--no-renames` reads a rename as a delete plus an add;
+ *  - explicit `a/` and `b/` prefixes and `--no-relative` undo `diff.noprefix`,
+ *    `diff.mnemonicPrefix` and `diff.relative`, so paths are always repo-root-relative.
+ * `core.quotePath=false` leaves non-ASCII paths unquoted.
  */
-const DIFF_FLAGS = ['--no-renames', '--no-ext-diff', '--no-textconv', '--no-color'] as const;
+function diffArgs(range: DiffRange, extra: readonly string[]): string[] {
+  return [
+    '-c',
+    'core.quotePath=false',
+    `--attr-source=${range.mergeBase}`,
+    'diff',
+    ...extra,
+    '--no-renames',
+    '--no-ext-diff',
+    '--no-textconv',
+    '--no-color',
+    '--src-prefix=a/',
+    '--dst-prefix=b/',
+    '--no-relative',
+    '--end-of-options',
+    range.mergeBase,
+    range.head,
+  ];
+}
 
 /** `git diff --numstat -z` for `range`, raw. */
 export function readNumstatOutput(
@@ -84,29 +128,14 @@ export function readNumstatOutput(
   cwd: string,
   run: GitRunner = nodeGit,
 ): GitOutput {
-  return run(
-    ['diff', '--numstat', '-z', ...DIFF_FLAGS, '--end-of-options', range.mergeBase, range.head],
-    cwd,
-  );
+  return run(diffArgs(range, ['--numstat', '-z']), cwd);
 }
 
-/** `git diff --unified=0` for `range`, raw, with paths left unquoted. */
+/** `git diff --unified=0` for `range`, raw. The line reader needs zero context lines. */
 export function readUnifiedOutput(
   range: DiffRange,
   cwd: string,
   run: GitRunner = nodeGit,
 ): GitOutput {
-  return run(
-    [
-      '-c',
-      'core.quotePath=false',
-      'diff',
-      '--unified=0',
-      ...DIFF_FLAGS,
-      '--end-of-options',
-      range.mergeBase,
-      range.head,
-    ],
-    cwd,
-  );
+  return run(diffArgs(range, ['--unified=0']), cwd);
 }

@@ -116,7 +116,7 @@ export function resolveDefaultManifest(dir: string, read: FileReader): DefaultMa
  * finite value is floored to its MAJOR; anything unparseable is treated as
  * "too new" (fail-safe).
  */
-function resolveSchema(raw: unknown): { tooNew: boolean; found: number } {
+export function resolveSchema(raw: unknown): { tooNew: boolean; found: number } {
   if (raw === undefined || raw === null) return { tooNew: false, found: SUPPORTED_SCHEMA_MAJOR };
   const n = typeof raw === 'number' ? raw : Number(raw);
   if (!Number.isFinite(n)) return { tooNew: true, found: Number.NaN };
