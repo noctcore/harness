@@ -15,6 +15,7 @@ import path from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
 
+import { runDiffCli } from './diff/cli.js';
 import {
   applyCatalog,
   DEFAULT_CATALOG_BASENAME,
@@ -137,6 +138,8 @@ Usage:
   harness release-notes <command> ...
                                  Release notes from changesets: version, render, release, check,
                                  backfill, changelog (see \`harness release-notes --help\`)
+  harness diff budget [--base <ref>] [--max-lines <n>] [--max-files <n>]
+                                 Fail a branch whose diff is over its budget (see \`harness diff --help\`)
 
 Options:
   --dir <path>        Target directory to operate in (default: current directory)
@@ -657,6 +660,12 @@ export function runCli(argv: string[], io: CliIO = nodeIO()): number | Promise<n
   // `ci` has its own flags and help, so it takes argv before the shared parse acts on it.
   if (parsed.command === 'ci') return runCi(argv, parsed.commandIndex, io);
   if (parsed.command === 'release-notes') return runReleaseNotes(argv, parsed.commandIndex, io);
+  if (parsed.command === 'diff') {
+    return runDiffCli(
+      argv.filter((_, i) => i !== parsed.commandIndex),
+      io,
+    );
+  }
   if (parsed.help) {
     io.stdout(HELP);
     return 0;
