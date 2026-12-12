@@ -341,17 +341,17 @@ describe('diff guard: the run', () => {
 
   test('no base ref, a malformed diff.guard and an unusable manifest glob are blocked', () => {
     const repo = laneRepo({ 'a.txt': 'a\n' });
-    const run = (): { code: number; out: string[] } => {
+    const run = (...base: string[]): { code: number; out: string[] } => {
       const out: string[] = [];
-      const code = runDiffCli(['guard', '--json'], {
+      const code = runDiffCli(['guard', '--json', ...base], {
         cwd: repo.dir,
         stdout: (l) => out.push(l),
         stderr: (l) => out.push(l),
       });
       return { code, out };
     };
-    const reason = (): string => {
-      const { code, out } = run();
+    const reason = (...base: string[]): string => {
+      const { code, out } = run(...base);
       expect(code).toBe(2);
       return (JSON.parse(out[0] ?? '') as DiffGuardResult).reasons[0] ?? '';
     };
@@ -361,16 +361,18 @@ describe('diff guard: the run', () => {
       JSON.stringify({ diff: { base: 'main', guard: { protected: 'x' } } }),
     );
     repo.commit();
-    expect(reason()).toContain('"diff.guard.protected" is not a list of non-empty strings');
+    expect(reason('--base', 'main')).toContain(
+      '"diff.guard.protected" is not a list of non-empty strings',
+    );
     repo.write('.noctcore/harness.json', JSON.stringify({ diff: { base: 'main', guard: [] } }));
     repo.commit();
-    expect(reason()).toContain('"diff.guard" is not an object');
+    expect(reason('--base', 'main')).toContain('"diff.guard" is not an object');
     repo.write(
       '.noctcore/harness.json',
       JSON.stringify({ diff: { base: 'main', guard: { testFiles: ['{x'] } } }),
     );
     repo.commit();
-    expect(reason()).toContain('diff.guard has a glob that cannot be used');
+    expect(reason('--base', 'main')).toContain('diff.guard has a glob that cannot be used');
   });
 
   test('a git failure after the range resolves is blocked, never a pass', () => {
@@ -617,6 +619,53 @@ describe('diff guard: round 1 hardening', () => {
     expect(ids(judge(repo).result)).toEqual([
       'new-suppression src/x.ts:2',
       'new-suppression src/x.ts:3',
+    ]);
+  });
+});
+
+describe('diff guard: round 2', () => {
+  function headBaseRepo(): TestRepo {
+    const repo = laneRepo({ 'src/add.test.ts': SPEC });
+    repo.write('.noctcore/harness.json', JSON.stringify({ diff: { base: 'HEAD' } }));
+    repo.write('src/add.test.ts', SPEC.replace("it('adds'", "it.only('adds'"));
+    repo.commit();
+    return repo;
+  }
+
+  test('without --base the guard is blocked and never reads diff.base from the branch', () => {
+    const repo = headBaseRepo();
+    const out: string[] = [];
+    const code = runDiffCli(['guard', '--json'], {
+      cwd: repo.dir,
+      stdout: (l) => out.push(l),
+      stderr: (l) => out.push(l),
+    });
+    expect(code).toBe(2);
+    const result = JSON.parse(out[0] ?? '') as DiffGuardResult;
+    expect(result.status).toBe('blocked');
+    expect(result.base).toBeNull();
+    expect(result.reasons[0]).toContain('pass --base <ref>');
+  });
+
+  test('with --base main the same branch fails with both findings', () => {
+    const { code, result } = judge(headBaseRepo());
+    expect(code).toBe(1);
+    expect(ids(result)).toEqual([
+      'gate-config .noctcore/harness.json',
+      'focus-or-skip src/add.test.ts:3',
+    ]);
+  });
+
+  test('an alias of a focus call ending in a semicolon or comma is flagged', () => {
+    const repo = laneRepo({ 'a.txt': 'a\n' });
+    repo.write(
+      'src/c.test.ts',
+      'const f = it.only;\nconst g = { s: describe.skip, t: 1 };\nconst h = [test.todo,\n];\n',
+    );
+    repo.commit();
+    expect(ids(judge(repo).result)).toEqual([
+      'focus-or-skip src/c.test.ts:1',
+      'focus-or-skip src/c.test.ts:3',
     ]);
   });
 });

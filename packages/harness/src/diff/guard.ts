@@ -82,7 +82,7 @@ const FOCUS_OR_SKIP: readonly RegExp[] = [
   /\.(?:only|skip)\.each\b/u,
   /\.(?:skipIf|runIf|if)\s*\(/u,
   /\[\s*(['"`])(?:only|skip|todo)\1\s*\]/u,
-  /\.(?:only|skip|todo)\s*$/u,
+  /\.(?:only|skip|todo)\s*[;,]?\s*$/u,
   /(?<![\w$.])(?:xit|xdescribe|xtest|fit|fdescribe)\s*\(/u,
 ];
 
