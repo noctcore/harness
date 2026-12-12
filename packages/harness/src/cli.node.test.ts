@@ -771,3 +771,43 @@ describe('the release-notes command runs under plain node, offline', () => {
     );
   });
 });
+
+/** `harness verdict` and `harness diff guard` under plain node: the usage and blocked exits. */
+describe('the verdict and diff guard commands run under plain node', () => {
+  function emptyRepo(): string {
+    const dir = mkdtempSync(path.join(tmpdir(), 'nc-harness-vd-'));
+    fixtures.push(dir);
+    const init = spawnSync('git', ['init', '-q'], { cwd: dir, encoding: 'utf8' });
+    expect(init.status).toBe(0);
+    return dir;
+  }
+
+  function runIn(dir: string, args: string[]): { status: number | null; out: string } {
+    const res = spawnSync('node', [CLI, ...args], { cwd: dir, encoding: 'utf8' });
+    return { status: res.status, out: `${res.stdout ?? ''}${res.stderr ?? ''}` };
+  }
+
+  test('diff guard with no --base is blocked, exit 2', () => {
+    const res = runIn(emptyRepo(), ['diff', 'guard']);
+    expect(res.status).toBe(2);
+    expect(res.out).toContain('no base ref: pass --base <ref>');
+  });
+
+  test('diff budget with no --base and no manifest is blocked, exit 2', () => {
+    const res = runIn(emptyRepo(), ['diff', 'budget']);
+    expect(res.status).toBe(2);
+  });
+
+  test('verdict check without --require is a usage error, exit 2', () => {
+    const res = runIn(emptyRepo(), ['verdict', 'check']);
+    expect(res.status).toBe(2);
+    expect(res.out).toContain('verdict check needs --require');
+  });
+
+  test('verdict check with nothing recorded is blocked, exit 2', () => {
+    const dir = emptyRepo();
+    const res = runIn(dir, ['verdict', 'check', '--require', 'gate', '--dir', path.join(dir, 'v')]);
+    expect(res.status).toBe(2);
+    expect(res.out).toContain('no verdict recorded');
+  });
+});
