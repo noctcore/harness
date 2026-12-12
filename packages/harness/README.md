@@ -25,7 +25,7 @@ harness [check] [--dir <path>] [--manifest <path>] [--json] [--version] [--help]
 harness lint-meta [--dir <path>] [--registry <path>]
 harness catalog [--dir <path>] [--registry <path>] [--out <path>] [--check]
 harness precompress <dir> [--never <path>...] [--min-length <n>] [--check]
-harness diff budget [--base <ref>] [--max-lines <n>] [--max-files <n>] [--json]
+harness diff budget --base <ref> [--max-lines <n>] [--max-files <n>] [--json]
 harness diff guard --base <ref> [--json]
 harness verdict record --reviewer <name> [--model <id>] [--base <ref>] --from <file|->
 harness verdict check --require <name>[,<name>...] [--json]
@@ -243,22 +243,22 @@ and a binary file counts one file and no lines. Files that match an `exclude` gl
 generated code) are reported but not counted.
 
 ```sh
-harness diff budget --base origin/main                 # limits from .noctcore/harness.json
+harness diff budget --base origin/main                 # limits from the merge-base manifest
 harness diff budget --base origin/main --max-lines 800 # flags override the manifest
 ```
 
 ```json
-{ "diff": { "base": "origin/main",
-            "budget": { "maxChangedLines": 800, "maxChangedFiles": 40,
+{ "diff": { "budget": { "maxChangedLines": 800, "maxChangedFiles": 40,
                         "exclude": ["pnpm-lock.yaml", "**/routeTree.gen.ts"] } } }
 ```
 
 The result is `passed` (exit 0, equal to a limit passes), `failed` (exit 1) or `blocked` (exit 2).
-No budget configured, no base, a bad ref, no merge base or an unreadable manifest is `blocked` with
-a reason, never a pass. `--json` prints `{ status, base, mergeBase, head, totals, limits, excluded,
-files, reasons }`. It makes no network call. It reads its limits and `diff.base` from the branch it
-measures, so pass `--base` and run it together with `diff guard`, whose `gate-config` detector flags an edit to
-`.noctcore/**`. See the
+No `--base`, no budget configured, a bad ref, no merge base or an unreadable manifest is `blocked`
+with a reason, never a pass. `--json` prints `{ status, base, mergeBase, head, budgetSource, totals,
+limits, excluded, files, reasons }`. It makes no network call. `--base` is required and `diff.base` is
+never read. The budget comes from the manifest committed at the merge base, so a branch cannot raise
+its own limits or add an `exclude`; only when the merge base has no `diff.budget` (first adoption)
+is the manifest at `HEAD` read, reported as `budgetSource: "head"`. See the
 [diff budget guide](https://noctcore.github.io/harness/guides/diff-budget/).
 
 ## Diff guard (`harness diff guard`)
