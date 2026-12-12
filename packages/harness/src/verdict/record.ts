@@ -27,9 +27,14 @@ export interface IVerdictRecord {
 /** A reviewer name that is already a safe single segment. */
 const REVIEWER_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/u;
 
-/** Whether two reviewer names are the same reviewer (they differ at most by case). */
+/** Folds ASCII letters only, so a non-ASCII look-alike (the Kelvin sign) never equals a letter. */
+function foldAscii(name: string): string {
+  return name.replace(/[A-Z]/gu, (c) => c.toLowerCase());
+}
+
+/** Whether two reviewer names are the same reviewer (they differ at most by ASCII case). */
 export function sameReviewer(a: string, b: string): boolean {
-  return a.toLowerCase() === b.toLowerCase();
+  return foldAscii(a) === foldAscii(b);
 }
 
 /** Whether `name` can be a reviewer (and so a file name) as is. */
@@ -67,7 +72,7 @@ export function recordPath(
       error: `reviewer ${JSON.stringify(reviewer)} is not a plain name (letters, digits, dot, dash and underscore, at most 64, starting with a letter or digit)`,
     };
   }
-  return contained(dir, path.join(segment(branch), `${reviewer.toLowerCase()}.json`));
+  return contained(dir, path.join(segment(branch), `${foldAscii(reviewer)}.json`));
 }
 
 /** `rel` under `dir` as an absolute path, or an error when it would leave `dir`. */

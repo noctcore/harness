@@ -19,7 +19,7 @@ import { runCli } from './cli.js';
 import { hashEntries, nodeFingerprintDeps, treeFingerprint } from './verdict/fingerprint.js';
 import { cleanupRepos, git, makeRepo, writeIn } from './verdict/helpers.test-util.js';
 import { parseVerdict } from './verdict/parse.js';
-import { branchSegment, isValidReviewer, recordPath } from './verdict/record.js';
+import { branchSegment, isValidReviewer, recordPath, sameReviewer } from './verdict/record.js';
 import { runVerdictCli, type VerdictIO } from './verdict-cli.js';
 
 afterAll(cleanupRepos);
@@ -271,6 +271,11 @@ describe('record paths', () => {
     expect(path.basename(file('Gate'))).toBe('gate.json');
     expect(file('gate')).not.toBe(file('gate2'));
     expect(file('kirei-gate')).not.toBe(file('gate'));
+  });
+
+  test('only ASCII case folds: the Kelvin sign is not a K', () => {
+    expect(sameReviewer('\u212Airei', 'kirei')).toBe(false);
+    expect(sameReviewer('KIREI', 'kirei')).toBe(true);
   });
 
   test('a reviewer that is a path, absolute or dotted is refused', () => {
