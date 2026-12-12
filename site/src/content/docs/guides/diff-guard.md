@@ -15,8 +15,8 @@ harness diff guard --base origin/main
 
 `--base` is required. The guard never reads `diff.base` from the manifest: the manifest belongs to
 the branch being judged, which could set `"base": "HEAD"` and leave an empty range with nothing to
-find. Without `--base` the run is `blocked` (exit 2). `harness diff budget` still uses `diff.base`
-when `--base` is not given.
+find. Without `--base` the run is `blocked` (exit 2). `harness diff budget` requires `--base` the
+same way.
 
 ## What it reads
 

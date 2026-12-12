@@ -11,6 +11,9 @@ branch against a budget you commit, so any CI or merge script can gate on it.
 harness diff budget --base origin/main
 ```
 
+`--base` is required. Without it the run is `blocked` (exit 2): `diff.base` in the manifest is never
+read, because the branch being measured could set it to `HEAD` and leave an empty range.
+
 ## What it measures
 
 The range is `git merge-base <base> HEAD` up to `HEAD`, read with `git diff --numstat --no-renames`:
@@ -34,7 +37,6 @@ The limits live under `diff` in `.noctcore/harness.json`:
 ```json
 {
   "diff": {
-    "base": "origin/main",
     "budget": {
       "maxChangedLines": 800,
       "maxChangedFiles": 40,
@@ -48,16 +50,21 @@ The limits live under `diff` in `.noctcore/harness.json`:
 }
 ```
 
-`diff.base` is the base ref used when `--base` is not given. `--max-lines` and `--max-files`
-override the manifest for one run. A limit left out is no limit on that axis, but at least one must
-be set.
+`--max-lines` and `--max-files` override the manifest for one run. A limit left out is no limit on
+that axis, but at least one must be set.
 
-`diff budget` reads its limits and `diff.base` from the manifest **of the branch it measures**, as
-that branch has it at `HEAD`, so a branch can raise its own limits or point `diff.base` somewhere
-that hides its changes. Always pass `--base` explicitly in CI, and run `harness diff budget` together
-with [`harness diff guard`](/harness/guides/diff-guard/): its `gate-config` detector flags any edit
-to `.noctcore/**`, so a branch that loosens its own budget fails the guard until the change is
-acknowledged with a trailer.
+The branch cannot change its own budget. `diff.budget` (the limits and `exclude`) is read from the
+manifest **committed at the merge base**, never from the working tree or the branch's own commits:
+a branch that raises its limits, adds an `exclude`, or edits the manifest without committing is
+still measured against the budget the base branch has. A budget change takes effect for the
+branches that start after it lands on the base branch.
+
+The one exception is first adoption: when the merge base has no `diff.budget` at all, the manifest
+committed at `HEAD` is read instead. The result says which one it used: `budgetSource` is
+`merge-base` or `head` in `--json`, and the text report has a line naming it. A run with
+`budgetSource: "head"` trusts the branch, so run it together with
+[`harness diff guard`](/harness/guides/diff-guard/), whose `gate-config` detector flags the
+manifest edit. `diff.base` is still accepted so older manifests load, but nothing reads it.
 
 `exclude` globs are repo-relative with `/` separators and anchored at the repo root: `*` stays
 inside one path segment, `?` is one character, a `**` segment matches any number of folders
@@ -71,7 +78,7 @@ too.
 |---|---|---|
 | `passed` | `0` | Within every limit. |
 | `failed` | `1` | Over a limit. The reason names which one. |
-| `blocked` | `2` | No budget configured, no base ref, a bad ref, no merge base (a shallow clone), a git older than 2.40, an unreadable or malformed manifest, a manifest with a newer `schemaVersion`, or a usage error. |
+| `blocked` | `2` | No budget configured, no `--base`, a bad ref, no merge base (a shallow clone), a git older than 2.40, an unreadable or malformed manifest at the commit it reads, a manifest with a newer `schemaVersion`, or a usage error. |
 
 A budget that is not configured is `blocked`, never a silent pass: a skipped check proves nothing.
 
@@ -83,6 +90,7 @@ A budget that is not configured is `blocked`, never a silent pass: a skipped che
   "base": "origin/main",
   "mergeBase": "3f2a...",
   "head": "9c1d...",
+  "budgetSource": "merge-base",
   "totals": { "lines": 1204, "files": 12 },
   "limits": { "maxChangedLines": 800, "maxChangedFiles": 40 },
   "excluded": [{ "path": "pnpm-lock.yaml", "added": 900, "removed": 12, "lines": 912, "binary": false }],

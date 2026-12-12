@@ -144,8 +144,9 @@ port of the in-process Rust runner in `apps/desktop/src-tauri/src/workflow/gaunt
   the git diff reader (`git.ts`, `numstat.ts`, `lines.ts`: every file of `merge-base..HEAD` with its
   added and removed lines; attributes come from the merge-base tree, git >= 2.40), the budget
   (`budget.ts`, `glob.ts`), the guard's detectors (`guard.ts`, pure over the parsed diff and a
-  HEAD-path probe) and `Diff-Guard` trailers (`trailers.ts`), the manifest `diff` key (`config.ts`)
-  and the commands (`cli.ts`, `guard-cli.ts`). Detector ids are public: renaming one breaks every
+  HEAD-path probe) and `Diff-Guard` trailers (`trailers.ts`), the manifest `diff` key (`config.ts`,
+  read only from a commit's tree: the budget from the merge base, HEAD on first adoption; the guard
+  from HEAD; never the working tree, and `diff.base` never) and the commands (`cli.ts`, `guard-cli.ts`). Detector ids are public: renaming one breaks every
   trailer that names it. Shells out to `git` by argv only; no network.
 - `src/index.ts` — the public type barrel (manifest + result shapes) PLUS the portable lint-meta
   contract (`IMetaRule` / `IMetaCtx` / `IViolation`) + the ratchet helpers a generated rule imports.
