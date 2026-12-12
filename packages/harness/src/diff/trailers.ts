@@ -37,9 +37,11 @@ const FIELD = '\u001f';
 
 /**
  * The `git log` format {@link parseTrailers} reads: per commit a record separator, the sha,
- * then each `Diff-Guard` value (unfolded) after a unit separator.
+ * then each `Diff-Guard` trailer (key and unfolded value, as the commit wrote them) after a unit
+ * separator. The key stays in the output so a trailer with nothing after the colon is still
+ * one entry, not the same as no trailer.
  */
-export const TRAILER_FORMAT = `--format=%x1e%H%x1f%(trailers:key=${TRAILER_KEY},valueonly,unfold,separator=%x1f)`;
+export const TRAILER_FORMAT = `--format=%x1e%H%x1f%(trailers:key=${TRAILER_KEY},unfold,separator=%x1f)`;
 
 const VALUE = /^(\S+)\s+(\S+):(.*)$/u;
 
@@ -52,7 +54,7 @@ function trailerProblem(commit: string, raw: string, message: string): GuardFind
     detector: BAD_TRAILER,
     file: null,
     line: null,
-    text: `${TRAILER_KEY}: ${raw}`,
+    text: `${TRAILER_KEY}: ${raw}`.trimEnd(),
     message,
     commit,
   };
@@ -61,6 +63,9 @@ function trailerProblem(commit: string, raw: string, message: string): GuardFind
 /** Read one trailer value into an acknowledgement, or the finding that says why it cannot be. */
 function readValue(commit: string, raw: string): Acknowledgement | GuardFinding {
   const value = raw.trim();
+  if (value === '') {
+    return trailerProblem(commit, value, 'is empty: nothing after the colon');
+  }
   const parts = VALUE.exec(value);
   if (parts === null) {
     return trailerProblem(
@@ -109,8 +114,10 @@ export function parseTrailers(output: string): {
     if (!/^[0-9a-f]{40,64}$/u.test(commit)) {
       throw new Error(`unreadable trailer output: ${JSON.stringify(record.slice(0, 80))}`);
     }
-    for (const value of values) {
-      if (value.trim() === '') continue;
+    for (const entry of values) {
+      if (entry.trim() === '') continue;
+      // Everything after the key's colon (a key never holds one); git matched the key already.
+      const value = entry.slice(entry.indexOf(':') + 1);
       const read = readValue(commit, value);
       if ('matches' in read) acknowledgements.push(read);
       else problems.push(read);

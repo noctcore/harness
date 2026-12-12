@@ -41,8 +41,8 @@ export class TestRepo {
    * still reaches git: `hash-object -w`, `update-index --cacheinfo`, then a commit.
    *
    * `core.protectNTFS=false` is scoped to these calls: Git for Windows enables it by default
-   * and then rejects such names in `update-index`. The repo is never checked out, so
-   * nothing else is affected.
+   * and then rejects such names in `update-index`. The committed paths are never checked
+   * out, so nothing else is affected.
    */
   commitBlobs(files: Readonly<Record<string, string>>, message = 'chore(repo): change'): string {
     for (const [path, content] of Object.entries(files)) {

@@ -59,6 +59,7 @@ The manifest (.noctcore/harness.json) key:
   "diff": { "base": "origin/main",
             "budget": { "maxChangedLines": 800, "maxChangedFiles": 40, "exclude": ["pnpm-lock.yaml"] },
             "guard": { "protected": ["eslint.config.*"], "testFiles": [], "sourceFiles": [], "assertions": [] } }
+  diff.base is read by diff budget only; diff guard ignores it and always needs --base.
   Globs are repo-relative; excluded files are listed, not counted. Every guard list adds to the
   defaults and cannot remove one.
 

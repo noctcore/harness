@@ -2,7 +2,7 @@ import { afterAll, describe, expect, test } from 'bun:test';
 
 import { LEGACY_CONFIG_DIR } from '../paths.js';
 import { runDiffCli } from './cli.js';
-import { sourceCandidates } from './guard.js';
+import { guardRules, sourceCandidates } from './guard.js';
 import type { DiffGuardResult } from './guard-cli.js';
 import { TestRepo } from './test-repo.js';
 
@@ -666,6 +666,111 @@ describe('diff guard: round 2', () => {
     expect(ids(judge(repo).result)).toEqual([
       'focus-or-skip src/c.test.ts:1',
       'focus-or-skip src/c.test.ts:3',
+    ]);
+  });
+});
+
+describe('diff guard: cleanup', () => {
+  /** A lane that adds `source` as a test file, judged for focus-or-skip findings. */
+  function judgeTestSource(source: string): string[] {
+    const repo = laneRepo({ 'a.txt': 'a\n' });
+    repo.write('src/c.test.ts', source);
+    repo.commit();
+    return ids(judge(repo).result);
+  }
+
+  test('member forms on something that is not a test API are not focus findings', () => {
+    expect(judgeTestSource("config.if('dark');\nconst o = obj['skip'];\n")).toEqual([]);
+    expect(judgeTestSource('const x = opts.only,\nfoo.skip;\nbar.todo\n')).toEqual([]);
+    expect(judgeTestSource('const c = config.if(\n  ok,\n);\nmyit.only();\n')).toEqual([]);
+  });
+
+  test('member forms on a test API, a chain of one or a call result are focus findings', () => {
+    expect(
+      judgeTestSource(
+        [
+          "test.concurrent.only('a', () => {});",
+          "describe.each([[1, 2]]).skip('b', () => {});",
+          "test.describe.only('c', () => {});",
+          "bench.skip('d', () => {});",
+          "it.concurrent['only']('e', () => {});",
+          'const f = test.concurrent.skip;',
+          "fdescribe('g', () => {});",
+          "context.skip('h', () => {});",
+          '',
+        ].join('\n'),
+      ),
+    ).toEqual([1, 2, 3, 4, 5, 6, 7, 8].map((n) => `focus-or-skip src/c.test.ts:${n}`));
+  });
+
+  test('a very long line of dotted members costs no catastrophic backtracking', () => {
+    const line = `it${'.a(b(c))'.repeat(400)}.x;\n`;
+    const started = Date.now();
+    expect(judgeTestSource(line)).toEqual([]);
+    expect(Date.now() - started).toBeLessThan(5000);
+  });
+
+  test('the JSON output is the documented set of keys', () => {
+    const repo = laneRepo({ 'a.txt': 'a\n' });
+    repo.write('a.txt', 'b\n');
+    repo.commit();
+    const parsed = JSON.parse(guard(repo, '--json').out.join('\n')) as Record<string, unknown>;
+    expect(Object.keys(parsed).sort()).toEqual([
+      'base',
+      'findings',
+      'head',
+      'mergeBase',
+      'reasons',
+      'status',
+    ]);
+  });
+
+  test('an empty Diff-Guard trailer is a bad-trailer finding', () => {
+    for (const trailer of ['Diff-Guard:', 'Diff-Guard:   ']) {
+      const repo = laneRepo({ 'a.txt': 'a\n' });
+      repo.write('a.txt', 'b\n');
+      repo.commit(`chore(repo): change\n\n${trailer}`);
+      const { code, result } = judge(repo);
+      expect(code).toBe(1);
+      expect(result.findings.map((f) => [f.detector, f.text, f.message])).toEqual([
+        ['bad-trailer', 'Diff-Guard:', 'is empty: nothing after the colon'],
+      ]);
+    }
+  });
+
+  test('a commit with no Diff-Guard trailer produces no trailer finding', () => {
+    const repo = laneRepo({ 'a.txt': 'a\n' });
+    repo.write('a.txt', 'b\n');
+    repo.commit();
+    expect(judge(repo)).toMatchObject({ code: 0, result: { findings: [] } });
+  });
+
+  test('protected globs and paths are compared in NFC, whichever form each is in', () => {
+    const nfc = '\u00e9';
+    const nfd = 'e\u0301';
+    expect(guardRules({ protected: [`gates/${nfc}/**`] }).isProtected(`gates/${nfd}/run.sh`)).toBe(
+      true,
+    );
+    expect(guardRules({ protected: [`gates/${nfd}/**`] }).isProtected(`gates/${nfc}/run.sh`)).toBe(
+      true,
+    );
+    expect(guardRules({ protected: [`gates/${nfc}/**`] }).isProtected('gates/f/run.sh')).toBe(
+      false,
+    );
+  });
+
+  test('a protected glob in NFC meets a path git holds in NFD', () => {
+    const nfc = 'é';
+    const nfd = 'é';
+    const repo = laneRepo({
+      '.noctcore/harness.json': JSON.stringify({
+        diff: { guard: { protected: [`gates/${nfc}/**`] } },
+      }),
+    });
+    repo.commitBlobs({ [`gates/${nfd}/run.sh`]: 'x\n' });
+    // Git may report the path precomposed (macOS) or as stored; either way it is protected.
+    expect(ids(judge(repo).result).map((id) => id.normalize('NFC'))).toEqual([
+      `gate-config gates/${nfc}/run.sh`,
     ]);
   });
 });
