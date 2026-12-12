@@ -75,9 +75,9 @@ bad ref or no merge base, a git older than 2.40, an unreadable manifest (a defau
 
 `diff guard` reads the same range and reports four detectors: `focus-or-skip`, `new-suppression`,
 `gate-config` and `assertion-gutting`, plus `bad-trailer` for a `Diff-Guard` trailer it cannot use.
-It takes `--base <ref>` (default `diff.base`), `--json` and `--dir`. It exits 0 when every finding
+It requires `--base <ref>` and never reads `diff.base` (a branch could point that at `HEAD`), and takes `--json` and `--dir`. It exits 0 when every finding
 is acknowledged by a `Diff-Guard: <detector-id> <path-glob>: <reason>` trailer (or there is none), 1
-on any unacknowledged finding, and 2 when blocked: no base ref, a bad ref or no merge base, a git
+on any unacknowledged finding, and 2 when blocked: no `--base`, a bad ref or no merge base, a git
 older than 2.40 or another git failure, an unreadable manifest or `diff.guard`, or a usage error
 (`--max-lines` and `--max-files` belong to `diff budget`). It makes no network call. See
 [Diff guard](/harness/guides/diff-guard/).

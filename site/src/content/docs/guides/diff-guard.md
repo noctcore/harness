@@ -13,6 +13,11 @@ forms of it from the diff alone, the same way on every run. It is a tripwire, no
 harness diff guard --base origin/main
 ```
 
+`--base` is required. The guard never reads `diff.base` from the manifest: the manifest belongs to
+the branch being judged, which could set `"base": "HEAD"` and leave an empty range with nothing to
+find. Without `--base` the run is `blocked` (exit 2). `harness diff budget` still uses `diff.base`
+when `--base` is not given.
+
 ## What it reads
 
 The range is the same as the [diff budget](/harness/guides/diff-budget/): `git merge-base <base>
@@ -34,8 +39,9 @@ suppression moved to another file is a finding in the new file.
 
 An added `.only(`, `.skip(`, `.todo(`, `.only.each`, `.skip.each`, `.skipIf(`, `.runIf(`, `.if(`,
 `xit(`, `xdescribe(`, `xtest(`, `fit(` or `fdescribe(` in a **test file**, the bracket forms
-`['only']`, `["skip"]` and `` [`todo`] ``, a line that ends in `.only`, `.skip` or `.todo` (the
-`(` on the next line), and a call split as `it.` at the end of one added line and `only(`,
+`['only']`, `["skip"]` and `` [`todo`] ``, a line that ends in `.only`, `.skip` or `.todo`,
+optionally followed by `;` or `,` (the `(` on the next line, or an alias such as
+`const f = it.only;`), and a call split as `it.` at the end of one added line and `only(`,
 `skip(` or `todo(` at the start of the next. `xit(` and the others need a non-identifier before
 them, so `process.exit(` is not a finding.
 
@@ -87,7 +93,6 @@ The guard works with no configuration. To widen it, add lists under `diff.guard`
 ```json
 {
   "diff": {
-    "base": "origin/main",
     "guard": {
       "protected": ["tools/verify/**", "eslint.config.*", ".github/workflows/**"],
       "testFiles": ["e2e/**/*.ts"],
@@ -106,8 +111,9 @@ The config is read from the branch being judged, as committed at HEAD (`git cat-
 HEAD:.noctcore/harness.json`, falling back to the legacy path the way the manifest loader does),
 never from the working tree: an uncommitted edit and a symlinked config folder change nothing. A
 branch could weaken `diff.guard` in its own committed manifest, but the manifest is under
-`.noctcore/`, so that edit is a `gate-config` finding of its own and the run fails until someone
-acknowledges it.
+`.noctcore/` and the range comes from the `--base` you pass, never from that manifest, so the edit
+is always inside the range and is a `gate-config` finding of its own. The run fails until a
+trailer acknowledges it.
 
 ## Acknowledging a finding
 
@@ -145,8 +151,9 @@ misses, among others:
   replaced with `expect(true).toBe(true)`, keeps the count of assertion lines.
 - **Test files with no mapped source.** A deleted or renamed test whose name maps to no source file
   (an end-to-end spec, a test named differently from what it tests) is not a finding.
-- **Aliased focus.** `const f = it.only` and then `f('x', ...)` is caught only on the line that
-  writes `it.only`, and not at all if the alias comes from another file.
+- **Aliased focus.** `const f = it.only` or `const f = it.only;` is caught on that line, since it
+  ends in `.only`. The call `f('x', ...)` is never a finding. An alias whose `.only` does not end
+  its line (`{ f: it.only, g: 1 }`) is not caught, and neither is one imported from another file.
 - **Moved suppressions.** A suppression comment removed and added again with the same text in the
   same file is a move, even if it now suppresses a different line. A cast split as `as` and `any` on
   two lines is not matched either.
@@ -161,7 +168,7 @@ Treat a pass as "none of the known shortcuts", not as "the tests are as strong a
 |---|---|---|
 | `passed` | `0` | No finding, or every finding acknowledged. |
 | `failed` | `1` | At least one unacknowledged finding. |
-| `blocked` | `2` | No base ref, a bad ref, no merge base (a shallow clone), a git older than 2.40 or any other git failure, an unreadable or malformed manifest or `diff.guard`, a manifest with a newer `schemaVersion`, or a usage error. |
+| `blocked` | `2` | No `--base`, a bad ref, no merge base (a shallow clone), a git older than 2.40 or any other git failure, an unreadable or malformed manifest or `diff.guard`, a manifest with a newer `schemaVersion`, or a usage error. |
 
 The human report lists the findings grouped by detector, each with `file:line`, the message, the
 offending line and, when acknowledged, the commit and reason. `--json` prints one document:
