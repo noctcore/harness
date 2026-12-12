@@ -45,12 +45,16 @@ optionally followed by `;` or `,` (the `(` on the next line, or an alias such as
 `skip(` or `todo(` at the start of the next. `xit(` and the others need a non-identifier before
 them, so `process.exit(` is not a finding.
 
-The member forms (`.only`, `.skip`, `.todo`, `.skipIf`, `.runIf`, `.if`, the bracket forms and the
-alias that ends a line) are flagged only when the receiver is a test API: `it`, `test`, `describe`,
-`suite`, `context` or `bench` (with an `x` or `f` prefix on the first five), followed by any chain
-such as `test.concurrent.only` or `describe.each([[1, 2]]).skip`. So `config.if(`, `obj['skip']` as
-data and `x = opts.only,` are not findings. A receiver that is a variable holding a test function
-is not recognized.
+The call forms (`.only(`, `.skip(`, `.todo(`, `.only.each`, `.skip.each` and the bracket calls
+`x['only'](`) are flagged on **any receiver**: `tap.only(`, `QUnit.skip(` and `this.skip()` count
+too, because a guard prefers a false positive (which a trailer acknowledges) to a miss. The forms
+that are plain code far more often are flagged only when the receiver is a test API: `it`, `test`,
+`describe`, `suite`, `context` or `bench` (with an `x` or `f` prefix on the first five), followed by
+any chain such as `test.concurrent.skipIf(c)`. They are `.if(`, `.skipIf(` and `.runIf(`, a bracket
+form that is not a call, and the alias that ends a line. So `config.if(`, `obj['skip']` as data and
+`x = opts.only,` are not findings, while `it.skipIf(c)(` and `const f = it.only;` are. An alias
+that ends a line after `describe.each(...)` (for example `describe.each(rows).skip`) is not
+recognized.
 
 ### `new-suppression`
 

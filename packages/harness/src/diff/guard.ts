@@ -77,20 +77,26 @@ export const DEFAULT_ASSERTIONS = ['expect(', 'expect.', 'assert', 'toThrow', '.
  * The patterns are regular expressions written so that this file's own source never matches
  * them (a `\s+` or a character class sits inside each marker), so the guard can judge itself.
  *
- * The member forms (`.only`, `.skip`, `.todo`, `.skipIf`, `.runIf`, `.if`, the bracket forms
- * and an alias at the end of a line) are flagged only on a test API: a receiver that starts with
- * `it`, `test`, `describe`, `suite`, `context` or `bench` (with an `x` or `f` prefix for the
- * first five), followed by any chain of members and calls, as in `test.concurrent.only` or
- * `describe.each([[1, 2]]).skip`. `config.if(` or `opts.only,` is plain code, not a test.
+ * Call forms (`.only(`, `.skip(`, `.todo(`, `.only.each`, `.skip.each` and the bracket calls
+ * `x['only'](`) are flagged on any receiver: a guard prefers a false positive, which a trailer
+ * acknowledges, to a miss. The forms that are plain code far more often are flagged only when the
+ * receiver is a test API (`it`, `test`, `describe`, `suite`, `context` or `bench`, with an `x` or
+ * `f` prefix on the first five, then any chain as in `test.concurrent.only`): `.if(`, `.skipIf(`,
+ * `.runIf(`, a bracket form that is not a call, and an alias at the end of a line. So `config.if(`,
+ * `obj['skip']` as data and `x = opts.only,` are not findings.
  */
 const ARGS = String.raw`\((?:[^()]|\([^()]*\))*\)`;
 const TEST_API = String.raw`(?<![\w$.])(?:[xf]?(?:it|test|describe|suite|context)|bench)(?![\w$])(?:\.[\w$]+(?:\s*${ARGS})?)*?`;
 
 const FOCUS_OR_SKIP: readonly RegExp[] = [
-  new RegExp(String.raw`${TEST_API}\.(?:only|skip|todo)\s*\(`, 'u'),
-  new RegExp(String.raw`${TEST_API}\.(?:only|skip)\.each\b`, 'u'),
+  /\.(?:only|skip|todo)\s*\(/u,
+  /\.(?:only|skip)\.each\b/u,
+  /\[\s*(['"`])(?:only|skip|todo)\1\s*\]\s*\(/u,
   new RegExp(String.raw`${TEST_API}\.(?:skipIf|runIf|if)\s*\(`, 'u'),
-  new RegExp(String.raw`${TEST_API}\[\s*(['"` + '`' + String.raw`])(?:only|skip|todo)\1\s*\]`, 'u'),
+  new RegExp(
+    String.raw`${TEST_API}\[\s*(['"` + '`' + String.raw`])(?:only|skip|todo)\1\s*\](?!\s*\()`,
+    'u',
+  ),
   new RegExp(String.raw`${TEST_API}\.(?:only|skip|todo)\s*[;,]?\s*$`, 'u'),
   /(?<![\w$.])(?:xit|xdescribe|xtest|fit|fdescribe)\s*\(/u,
 ];
