@@ -177,12 +177,38 @@ describe('planRelease', () => {
     return { run, calls };
   }
 
-  test('pending changesets take the Version Packages path and ask nobody', () => {
-    const { run, calls } = registry([]);
+  test('pending changesets take the Version Packages path, silently when npm has all', () => {
+    const { run } = registry(['@noctcore/harness@0.12.0']);
+    const lines: string[] = [];
     const root = tree(['quiet-owls-sing.md'], [harness]);
+    const plan = planRelease(root, run, (line) => lines.push(line));
 
-    expect(planRelease(root, run, quiet)).toEqual({ changesets: true, unpublished: false });
-    expect(calls).toEqual([]);
+    expect(plan).toEqual({ changesets: true, unpublished: false });
+    expect(lines).toEqual([]);
+  });
+
+  test('pending changesets with a version npm lacks warn, with the same outputs', () => {
+    const { run } = registry(['@noctcore/harness@0.12.0']);
+    const lines: string[] = [];
+    const root = tree(['quiet-owls-sing.md'], [harness, mutation]);
+    const plan = planRelease(root, run, (line) => lines.push(line));
+
+    expect(plan).toEqual({ changesets: true, unpublished: false });
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toStartWith('::warning::@noctcore/harness-mutation@0.2.0 is not on npm');
+    expect(lines[0]).toContain('Re-run the original run');
+  });
+
+  test('a failing lookup on the version path warns and does not fail the plan', () => {
+    const run = runner({ status: 1, stdout: '', stderr: 'npm error\ncode ENOTFOUND' });
+    const lines: string[] = [];
+    const root = tree(['quiet-owls-sing.md'], [harness]);
+    const plan = planRelease(root, run, (line) => lines.push(line));
+
+    expect(plan).toEqual({ changesets: true, unpublished: false });
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toStartWith('::warning::could not check npm');
+    expect(lines[0]).not.toContain('\n');
   });
 
   test('no changesets and one version npm does not have is unpublished', () => {
