@@ -25,7 +25,7 @@
  * locally.
  */
 import { spawnSync, type SpawnSyncReturns } from 'node:child_process';
-import { appendFileSync, readdirSync, readFileSync } from 'node:fs';
+import { appendFileSync, existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -37,10 +37,34 @@ export interface Manifest {
   private?: boolean;
 }
 
-function pendingChangesets(root: string): string[] {
-  return readdirSync(join(root, '.changeset')).filter(
-    (file) => file.endsWith('.md') && file !== 'README.md',
+/** Markdown in `.changeset` that changesets never reads as a changeset. */
+const NOT_CHANGESETS = [/^README\.md$/iu, /^AGENTS\.md$/u, /^CLAUDE\.md$/u, /^GEMINI\.md$/u];
+
+function changesetFiles(dir: string): string[] {
+  if (!existsSync(dir)) return [];
+
+  return readdirSync(dir).filter(
+    (file) =>
+      file.endsWith('.md') &&
+      !file.startsWith('.') &&
+      !NOT_CHANGESETS.some((pattern) => pattern.test(file)),
   );
+}
+
+/**
+ * The changesets the Changesets action would see, so the plan and the action never
+ * disagree (`readChangesetState` over `@changesets/read`): the ones in `.changeset`
+ * and the ones in `.changeset/pre`, which holds what each prerelease consumed. The
+ * latter do not count while `pre.json` says `pre`; after `changeset pre exit` they do.
+ */
+function pendingChangesets(root: string): string[] {
+  const dir = join(root, '.changeset');
+  const preFile = join(dir, 'pre.json');
+  const inPreMode =
+    existsSync(preFile) &&
+    (JSON.parse(readFileSync(preFile, 'utf8')) as { mode?: unknown }).mode === 'pre';
+
+  return [...changesetFiles(dir), ...(inPreMode ? [] : changesetFiles(join(dir, 'pre')))];
 }
 
 function publicPackages(root: string): Manifest[] {

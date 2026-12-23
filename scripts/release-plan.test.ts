@@ -1,6 +1,6 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 
 import { afterEach, describe, expect, test } from 'bun:test';
 
@@ -119,31 +119,45 @@ describe('runCommand', () => {
     });
 });
 
-describe('planRelease', () => {
-  const trees: string[] = [];
+const trees: string[] = [];
 
-  afterEach(() => {
-    for (const tree of trees.splice(0)) rmSync(tree, { recursive: true, force: true });
-  });
+afterEach(() => {
+  for (const tree of trees.splice(0)) rmSync(tree, { recursive: true, force: true });
+});
 
-  /** A repo with the given changeset files and package manifests. */
-  function tree(changesets: string[], manifests: Manifest[]): string {
-    const root = mkdtempSync(join(tmpdir(), 'release-plan-'));
-    trees.push(root);
-    mkdirSync(join(root, '.changeset'));
-    mkdirSync(join(root, 'packages'));
+function scratch(): string {
+  const dir = mkdtempSync(join(tmpdir(), 'release-plan-'));
+  trees.push(dir);
 
-    for (const file of ['README.md', 'config.json', ...changesets])
-      writeFileSync(join(root, '.changeset', file), '');
+  return dir;
+}
 
-    manifests.forEach((entry, index) => {
-      mkdirSync(join(root, 'packages', `p${index}`));
-      writeFileSync(join(root, 'packages', `p${index}`, 'package.json'), JSON.stringify(entry));
-    });
+/** A repo with the given files under `.changeset` and package manifests. */
+function tree(changesets: string[], manifests: Manifest[], preMode?: 'pre' | 'exit'): string {
+  const root = scratch();
+  mkdirSync(join(root, '.changeset'));
+  mkdirSync(join(root, 'packages'));
 
-    return root;
+  for (const file of ['README.md', 'config.json', ...changesets]) {
+    mkdirSync(dirname(join(root, '.changeset', file)), { recursive: true });
+    writeFileSync(join(root, '.changeset', file), '');
   }
 
+  if (preMode)
+    writeFileSync(join(root, '.changeset', 'pre.json'), JSON.stringify({ mode: preMode }));
+
+  manifests.forEach((entry, index) => {
+    mkdirSync(join(root, 'packages', `p${index}`));
+    writeFileSync(join(root, 'packages', `p${index}`, 'package.json'), JSON.stringify(entry));
+  });
+
+  return root;
+}
+
+const harness: Manifest = { name: '@noctcore/harness', version: '0.12.0' };
+const mutation: Manifest = { name: '@noctcore/harness-mutation', version: '0.2.0' };
+
+describe('planRelease', () => {
   /** npm has exactly the specs in `onNpm`; origin has no tags. Calls are recorded. */
   function registry(onNpm: string[]): { run: Runner; calls: string[] } {
     const calls: string[] = [];
@@ -161,9 +175,6 @@ describe('planRelease', () => {
 
     return { run, calls };
   }
-
-  const harness: Manifest = { name: '@noctcore/harness', version: '0.12.0' };
-  const mutation: Manifest = { name: '@noctcore/harness-mutation', version: '0.2.0' };
 
   test('pending changesets take the Version Packages path and ask nobody', () => {
     const { run, calls } = registry([]);
@@ -199,5 +210,32 @@ describe('planRelease', () => {
     });
 
     expect(calls).toEqual(['npm view @noctcore/harness@0.12.0 version']);
+  });
+});
+
+describe('which files are pending changesets', () => {
+  const published = runner({ status: 0, stdout: '0.12.0\n', stderr: '' });
+
+  function pending(files: string[], preMode?: 'pre' | 'exit'): boolean {
+    return planRelease(tree(files, [harness], preMode), published, quiet).changesets;
+  }
+
+  for (const file of ['AGENTS.md', 'CLAUDE.md', 'GEMINI.md', 'readme.md', '.hidden.md'])
+    test(`${file} is not a changeset`, () => {
+      expect(pending([file])).toBe(false);
+      expect(pending([`pre/${file}`], 'exit')).toBe(false);
+    });
+
+  test('after pre exit the consumed changesets count', () => {
+    expect(pending(['pre/quiet-owls-sing.md'], 'exit')).toBe(true);
+  });
+
+  test('in pre mode the consumed changesets do not count and new ones do', () => {
+    expect(pending(['pre/quiet-owls-sing.md'], 'pre')).toBe(false);
+    expect(pending(['pre/quiet-owls-sing.md', 'loud-cats-nap.md'], 'pre')).toBe(true);
+  });
+
+  test('a consumed changeset left without pre.json counts, as the action counts it', () => {
+    expect(pending(['pre/quiet-owls-sing.md'])).toBe(true);
   });
 });
