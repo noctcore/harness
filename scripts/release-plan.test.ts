@@ -391,3 +391,55 @@ describe('release-plan.ts run by the workflow', () => {
     SLOW,
   );
 });
+
+interface Job {
+  if?: string;
+  needs?: string;
+  environment?: unknown;
+  permissions?: unknown;
+  steps: { id?: string; run?: string }[];
+}
+
+/** The approval holds only while the workflow keeps this shape. */
+describe('release.yml guards the approval', () => {
+  const workflow = Bun.YAML.parse(
+    readFileSync(new URL('../.github/workflows/release.yml', import.meta.url), 'utf8'),
+  ) as { permissions?: unknown; jobs: Record<string, Job> };
+  const { plan, version, publish } = workflow.jobs;
+
+  test('publish runs in the release environment', () => {
+    expect(publish?.environment).toBe('release');
+  });
+
+  test('only publish holds id-token: write', () => {
+    expect(workflow.permissions).toEqual({});
+
+    const holders = Object.entries(workflow.jobs)
+      .filter(([, job]) => {
+        // A missing block or `write-all` would hand out the token without naming it.
+        if (typeof job.permissions !== 'object' || job.permissions === null) return true;
+
+        return 'id-token' in job.permissions;
+      })
+      .map(([name]) => name);
+
+    expect(holders).toEqual(['publish']);
+  });
+
+  test('plan keeps to main, and version and publish run only on its outputs', () => {
+    expect(plan?.if).toBe("github.ref == 'refs/heads/main'");
+    expect(version?.needs).toBe('plan');
+    expect(version?.if).toBe("needs.plan.outputs.changesets == 'true'");
+    expect(publish?.needs).toBe('plan');
+    expect(publish?.if).toBe(
+      "needs.plan.outputs.changesets == 'false' && " +
+        "(needs.plan.outputs.unpublished == 'true' || github.event_name == 'workflow_dispatch')",
+    );
+  });
+
+  test('the plan step runs this script', () => {
+    const step = plan?.steps.find((candidate) => candidate.id === 'plan');
+
+    expect(step?.run).toBe('bun scripts/release-plan.ts');
+  });
+});
