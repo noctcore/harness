@@ -22,10 +22,8 @@ workflow (`.github/workflows/release.yml`).
    (`2026-12-02`; a second run that day is `2026-12-02.2`), listing every package and version it
    published. Nothing else publishes.
 
-If the publish worked but the GitHub release was not created, run the `release` workflow by hand
-from `main` and approve the `publish` job: with nothing pending, it creates the missing release for
-the newest run when every per-package tag of it exists, and does nothing when the release is already
-there. The docs changelog page (`/changelog/`) is rebuilt from the same data file.
+If the publish worked but the GitHub release was not created, see [Recovery](#recovery). The docs
+changelog page (`/changelog/`) is rebuilt from the same data file.
 
 Pending changesets combine: two minors waiting at once release as one minor. Merge the Version
 Packages PR between them to keep them as separate versions.
@@ -35,8 +33,9 @@ Packages PR between them to keep them as separate versions.
 `publish` is the only job in `release.yml` with `id-token: write`, and the only one in the `release`
 environment (required reviewer: the owner; deployment branches: `main` only). It stops until the
 run is approved in the Actions UI, or a repository admin bypasses the protection. A push with nothing
-to publish skips it, so nobody is asked to approve a no-op. A manual run from `main` asks for the
-approval too. A manual run from any other branch does nothing.
+to publish skips it, so nobody is asked to approve a no-op. A manual run from `main` reaches
+`publish`, and asks for the approval, only when no changesets are pending; with changesets pending it
+only updates the Version Packages PR. A manual run from any other branch does nothing.
 
 A `publish` run waiting for its approval holds the workflow's concurrency group, so a later push to
 `main` queues behind it. Approve or reject it promptly.
@@ -45,39 +44,50 @@ npm shows a trusted publish a few minutes after the job ends, so `plan` also cou
 published when its `@noctcore/<name>@<version>` tag exists on origin. If a second approval request
 appears right after a release, reject it.
 
-## npm
+## Recovery
 
-Publishing uses npm trusted publishing (OIDC). There is no npm token in this repository. Each
-package needs a trusted publisher on npmjs.com: repository `noctcore/harness`, workflow
-`release.yml`, environment `release`. A new package name has to exist on npm before a trusted
-publisher can be added, so its first version is created from the npm website or with a placeholder.
+- **A publish was rejected or failed, and nothing new is pending on `main`:** run the `release`
+  workflow by hand from `main` and approve `publish`.
+- **The same, but a new changeset has landed on `main` since:** a manual run no longer reaches
+  `publish`. Re-run the original run from its page under Actions. A re-run plans at that run's own
+  commit, where nothing was pending. Do not re-run an old run once a newer version of one of its
+  packages is on npm: it would publish the older one as `latest`.
+- **A publish stopped part way:** re-run the same way; `changeset publish` publishes the rest and
+  skips what is on npm. The release step can then fail, because the re-run published fewer packages
+  than the publish run lists. Create the release with one manual run afterwards.
+- **Everything is published but the GitHub release is missing:** run the workflow by hand from `main`
+  and approve `publish`. It creates the release of the newest publish run when every per-package tag
+  of it exists, and does nothing when the release is already there. With a changeset pending on
+  `main`, a manual run does not get there: on an up to date `main` with the tags fetched, run
+  `bun run build` and `bun run release-notes release --recover` (needs `gh auth login`).
 
-### Owner step: bind the trusted publisher to `release`
+### Owner steps: bind the trusted publishers to `release`
 
-Do this once per package (`@noctcore/harness` and `@noctcore/harness-mutation`), after the workflow
-with `environment: release` is on `main`, not before: a publisher bound to `release` rejects a job
-that runs outside it. The environment name is optional on npm, so the current publisher, which names
-none, should keep accepting publishes until then. It also accepts a `release.yml` on any branch that
-drops the environment, so the approval is not enforced against someone who can push a branch until
-that publisher is **deleted**.
+For `@noctcore/harness` and `@noctcore/harness-mutation`. A trusted publisher that names no
+environment accepts a `release.yml` on any branch that drops `environment:`, so until it is gone the
+approval is not enforced against someone who can push a branch. A connection cannot be edited, and a
+package can hold several, so adding a bound one beside it is not enough.
 
-On npmjs.com, open the package, then Settings, then Trusted publishing. A connection cannot be
-edited, and a package can hold several, so adding a bound one is not enough:
+1. **After the workflow with `environment: release` is merged, delete the connection that names no
+   environment on every package at once.** On npmjs.com: the package, Settings, Trusted publishing.
+   From then on CI cannot publish, so it fails closed. (Inferred: npm's docs do not say what a
+   publish gets when no connection is left. This repository holds no npm token.)
+2. **Add the bound connection only while a `publish` run that publishes that package is waiting for
+   approval**, then approve the run. Add a GitHub Actions connection: organization `noctcore`,
+   repository `harness`, workflow `release.yml`, environment `release`, and allow `npm publish` (it
+   is not allowed by default). A new connection expires unless its first publish succeeds within 2
+   days, so one added ahead of time and left unused is lost.
+3. **If a connection expired, delete it** before adding it again.
 
-1. Delete the connection that names no environment.
-2. Add a GitHub Actions connection: organization `noctcore`, repository `harness`, workflow
-   `release.yml`, environment `release`, and allow `npm publish` (it is not allowed by default).
+The packages are released separately, so each is bound separately, at its own first waiting run.
+npm does not check the values when saving: a typo only shows when the publish fails.
 
-A new connection expires unless its first publish succeeds within 2 days, so do this when a release
-is due in that window (for example just before approving a waiting `publish` run), or be ready to
-add it again. npm does not check the values when saving: a typo only shows when the publish fails.
-
-The same from a terminal (npm 11.15.0 or later, logged in with 2FA), once per package:
+The same from a terminal (npm 11.15.0 or later, logged in with 2FA), shown for one package:
 
 ```sh
 npm trust list @noctcore/harness
-npm trust revoke @noctcore/harness --id=<id from the list>
-npm trust github @noctcore/harness --file release.yml --repository noctcore/harness --environment release --allow-publish
+npm trust revoke @noctcore/harness --id=<id from the list>   # step 1
+npm trust github @noctcore/harness --file release.yml --repository noctcore/harness --environment release --allow-publish   # step 2
 ```
 
 ## Versioning
