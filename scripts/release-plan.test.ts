@@ -1,6 +1,7 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 import { afterEach, describe, expect, test } from 'bun:test';
 
@@ -238,4 +239,129 @@ describe('which files are pending changesets', () => {
   test('a consumed changeset left without pre.json counts, as the action counts it', () => {
     expect(pending(['pre/quiet-owls-sing.md'])).toBe(true);
   });
+});
+
+/**
+ * The file run as the workflow runs it: a copy in a scratch repo, with real `git`
+ * against a local origin and real `npm` against a registry served from here.
+ */
+describe('release-plan.ts run by the workflow', () => {
+  const SCRIPT = fileURLToPath(new URL('./release-plan.ts', import.meta.url));
+  const WORKFLOW = fileURLToPath(new URL('../.github/workflows/release.yml', import.meta.url));
+  const SLOW = 60_000;
+
+  function repo(changesets: string[], manifests: Manifest[], origin: 'bare' | 'none'): string {
+    const root = tree(changesets, manifests);
+    mkdirSync(join(root, 'scripts'));
+    copyFileSync(SCRIPT, join(root, 'scripts', 'release-plan.ts'));
+    Bun.spawnSync(['git', 'init', '--quiet'], { cwd: root });
+
+    if (origin === 'bare') {
+      const bare = scratch();
+      Bun.spawnSync(['git', 'init', '--quiet', '--bare'], { cwd: bare });
+      Bun.spawnSync(['git', 'remote', 'add', 'origin', bare], { cwd: root });
+    }
+
+    return root;
+  }
+
+  /** Executes the copy; `answer` is the HTTP status the registry gives every package. */
+  async function execute(
+    root: string,
+    answer: 200 | 404 | 500,
+  ): Promise<{ status: number; written: string }> {
+    const server = Bun.serve({
+      port: 0,
+      fetch: (request) => {
+        const name = decodeURIComponent(new URL(request.url).pathname.slice(1));
+        const manifest = { name, version: harness.version, dist: { tarball: 'x', shasum: 'x' } };
+
+        return answer === 200
+          ? Response.json({
+              name,
+              'dist-tags': { latest: harness.version },
+              versions: { [harness.version]: manifest },
+            })
+          : Response.json({ error: 'no' }, { status: answer });
+      },
+    });
+
+    const outputs = scratch();
+    const output = join(outputs, 'output');
+    writeFileSync(output, '');
+    writeFileSync(join(outputs, 'npmrc'), `@noctcore:registry=${server.url}\n`);
+
+    try {
+      const child = Bun.spawn([process.execPath, join(root, 'scripts', 'release-plan.ts')], {
+        cwd: root,
+        env: {
+          ...process.env,
+          GITHUB_OUTPUT: output,
+          npm_config_userconfig: join(outputs, 'npmrc'),
+          npm_config_registry: server.url.href,
+          npm_config_cache: join(outputs, 'cache'),
+          npm_config_fetch_retries: '0',
+        },
+        stdout: 'ignore',
+        stderr: 'ignore',
+      });
+
+      return { status: await child.exited, written: readFileSync(output, 'utf8') };
+    } finally {
+      await server.stop(true);
+    }
+  }
+
+  test(
+    'writes to GITHUB_OUTPUT exactly the keys release.yml reads',
+    async () => {
+      const { status, written } = await execute(repo(['a.md'], [harness], 'none'), 200);
+      const keys = written
+        .trim()
+        .split('\n')
+        .map((line) => line.split('=')[0] ?? '');
+      const workflow = readFileSync(WORKFLOW, 'utf8');
+      const read = (pattern: RegExp): string[] =>
+        [...new Set([...workflow.matchAll(pattern)].map((match) => match[1] ?? ''))].sort();
+
+      expect(status).toBe(0);
+      expect(written).toBe('changesets=true\nunpublished=false\n');
+      expect(read(/needs\.plan\.outputs\.(\w+)/gu)).toEqual([...keys].sort());
+      expect(read(/steps\.plan\.outputs\.(\w+)/gu)).toEqual([...keys].sort());
+    },
+    SLOW,
+  );
+
+  test(
+    'asks npm and git and reports an unpublished version',
+    async () => {
+      const { status, written } = await execute(repo([], [harness], 'bare'), 404);
+
+      expect(status).toBe(0);
+      expect(written).toBe('changesets=false\nunpublished=true\n');
+    },
+    SLOW,
+  );
+
+  test(
+    'a failing git ls-remote exits non-zero and writes nothing',
+    async () => {
+      const { status, written } = await execute(repo([], [harness], 'none'), 404);
+
+      expect(status).not.toBe(0);
+      expect(written).toBe('');
+    },
+    SLOW,
+  );
+
+  test(
+    'a failing npm lookup exits non-zero and writes nothing',
+    async () => {
+      const { status, written } = await execute(repo([], [harness], 'bare'), 500);
+
+      expect(status).not.toBe(0);
+      expect(written).toBe('');
+    },
+    SLOW,
+  );
 });
