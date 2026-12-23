@@ -31,11 +31,12 @@ Packages PR between them to keep them as separate versions.
 ## The release approval
 
 `publish` is the only job in `release.yml` with `id-token: write`, and the only one in the `release`
-environment (required reviewer: the owner; deployment branches: `main` only). It stops until the
-run is approved in the Actions UI, or a repository admin bypasses the protection. A push with nothing
-to publish skips it, so nobody is asked to approve a no-op. A manual run from `main` reaches
-`publish`, and asks for the approval, only when no changesets are pending; with changesets pending it
-only updates the Version Packages PR (with only empty changesets pending it does nothing). A manual run from any other branch does nothing.
+environment (required reviewer: the owner; deployment branches: `main` only). It stops until the run
+is approved in the Actions UI, or a repository admin bypasses the protection. A push with nothing to
+publish skips it, so nobody is asked to approve a no-op. A manual run from `main` reaches `publish`,
+and asks for the approval, only when no changesets are pending; with changesets pending it only
+updates the Version Packages PR (with only empty changesets pending it does nothing). A manual run
+from any other branch does nothing.
 
 A `publish` run waiting for its approval holds the workflow's concurrency group, so a later push to
 `main` queues behind it. Approve or reject it promptly.
@@ -57,17 +58,22 @@ appears right after a release, reject it.
 - **Never re-run an old publish after a newer version of one of its packages is out:** it may move
   the `latest` tag back to the older version (inferred from `changeset publish` tagging what it
   publishes as `latest`; not tested).
-- **A publish stopped part way:** re-run the original run from its page under Actions. Do not start a
-  manual run: when `main` has moved, it would tag the second package on another commit, and the
+- **A publish stopped part way:** re-run the original run from its page under Actions. Do not start
+  a manual run: when `main` has moved, it would tag the second package on another commit, and the
   recovery step then refuses because the tags "point at different commits". The re-run publishes the
   rest and skips what is on npm. Its release step can then fail, because it published fewer packages
   than the publish run lists. Once every package is published, create the release as in the next
   item.
-- **Everything is published but the GitHub release is missing:** run the workflow by hand from `main`
-  and approve `publish`. It creates the release of the newest publish run when every per-package tag
-  of it exists, and does nothing when the release is already there. With a changeset pending on
-  `main`, a manual run does not get there: on an up to date `main` with the tags fetched, run
-  `bun run build` and `bun run release-notes release --recover` (needs `gh auth login`).
+- **Everything is published but the GitHub release is missing:** run the workflow by hand from
+  `main` and approve `publish`. It creates the release of the newest publish run when every
+  per-package tag of it exists, and does nothing when the release is already there. With a changeset
+  pending on `main`, a manual run does not get there: on an up to date `main` with the tags fetched,
+  run `bun run build` and `bun run release-notes release --recover` (needs `gh auth login`).
+
+GitHub re-runs a workflow run only up to
+[30 days after its first run](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs);
+after that, a manual run from `main` still publishes the version while no changesets are pending,
+and otherwise it stays unpublished and its changes ship with that package's next version.
 
 ## npm
 
@@ -101,8 +107,11 @@ The same from a terminal (npm 11.15.0 or later, logged in with 2FA), shown for o
 
 ```sh
 npm trust list @noctcore/harness
-npm trust revoke @noctcore/harness --id=<id from the list>   # step 1
-npm trust github @noctcore/harness --file release.yml --repository noctcore/harness --environment release --allow-publish   # step 2
+# step 1
+npm trust revoke @noctcore/harness --id=<id from the list>
+# step 2
+npm trust github @noctcore/harness --file release.yml --repository noctcore/harness \
+  --environment release --allow-publish
 ```
 
 ## Versioning

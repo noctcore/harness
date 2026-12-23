@@ -353,7 +353,13 @@ describe('release-plan.ts run by the workflow', () => {
       expect(status).toBe(0);
       expect(written).toBe('changesets=true\nunpublished=false\n');
       expect(read(/needs\.plan\.outputs\.(\w+)/gu)).toEqual([...keys].sort());
-      expect(read(/steps\.plan\.outputs\.(\w+)/gu)).toEqual([...keys].sort());
+
+      const { jobs } = Bun.YAML.parse(workflow) as { jobs: { plan: { outputs: unknown } } };
+
+      // Name to step output, so two swapped keys cannot pass.
+      expect(jobs.plan.outputs).toEqual(
+        Object.fromEntries(keys.map((key) => [key, `\${{ steps.plan.outputs.${key} }}`])),
+      );
     },
     SLOW,
   );
