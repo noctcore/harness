@@ -34,9 +34,11 @@ port of the in-process Rust runner in `apps/desktop/src-tauri/src/workflow/gaunt
   root `tsc -b` builds). A `files: ["dist"]` allowlist + the `build` script are load-bearing.
 - **Published to npm as `@noctcore/harness` (public), from `noctcore/harness`.** Releases go
   through changesets: a PR that changes this package carries a changeset, the release workflow
-  opens a Version Packages PR, and merging that PR publishes with npm trusted publishing (OIDC, no
-  token; the package trusts `noctcore/harness` + `release.yml` on npmjs.com). Nothing else
-  publishes. The Nightcore desktop exporter pins a runner version (`PORTABLE_LOCK_RUNNER_VERSION`
+  opens a Version Packages PR, and merging that PR starts a `publish` job that waits for the
+  owner's approval in the `release` environment, then publishes with npm trusted publishing (OIDC,
+  no token). The package's trusted publisher on npmjs.com is bound to `noctcore/harness`,
+  `release.yml` and that environment (the owner step in `RELEASING.md`). Nothing else publishes.
+  The Nightcore desktop exporter pins a runner version (`PORTABLE_LOCK_RUNNER_VERSION`
   in the Nightcore repo) in the CI template it writes (`npx --yes @noctcore/harness@<version>
   check`); move that pin only after the version is on npm, or exported bundles red CI with an
   `npx` 404.
