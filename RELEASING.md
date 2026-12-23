@@ -46,12 +46,17 @@ appears right after a release, reject it.
 
 ## Recovery
 
+- **A queued run was cancelled because a newer push replaced it** (GitHub keeps one waiting run per
+  concurrency group), and it should have published: treat it as a rejected one, below.
 - **A publish was rejected, or failed before any package was published, and nothing new is pending
   on `main`:** run the `release` workflow by hand from `main` and approve `publish`.
 - **The same, but a new changeset has landed on `main` since:** a manual run no longer reaches
   `publish`. Re-run the original run from its page under Actions. A re-run plans at that run's own
-  commit, where nothing was pending. Do not re-run an old run once a newer version of one of its
-  packages is on npm: it would publish the older one as `latest`.
+  commit, where nothing was pending. The `plan` job of the newer run warns about the version it
+  leaves unpublished.
+- **Never re-run an old publish after a newer version of one of its packages is out:** it may move
+  the `latest` tag back to the older version (inferred from `changeset publish` tagging what it
+  publishes as `latest`; not tested).
 - **A publish stopped part way:** re-run the original run from its page under Actions. Do not start a
   manual run: when `main` has moved, it would tag the second package on another commit, and the
   recovery step then refuses because the tags "point at different commits". The re-run publishes the
