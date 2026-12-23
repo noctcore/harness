@@ -35,7 +35,7 @@ environment (required reviewer: the owner; deployment branches: `main` only). It
 run is approved in the Actions UI, or a repository admin bypasses the protection. A push with nothing
 to publish skips it, so nobody is asked to approve a no-op. A manual run from `main` reaches
 `publish`, and asks for the approval, only when no changesets are pending; with changesets pending it
-only updates the Version Packages PR. A manual run from any other branch does nothing.
+only updates the Version Packages PR (with only empty changesets pending it does nothing). A manual run from any other branch does nothing.
 
 A `publish` run waiting for its approval holds the workflow's concurrency group, so a later push to
 `main` queues behind it. Approve or reject it promptly.
@@ -46,20 +46,30 @@ appears right after a release, reject it.
 
 ## Recovery
 
-- **A publish was rejected or failed, and nothing new is pending on `main`:** run the `release`
-  workflow by hand from `main` and approve `publish`.
+- **A publish was rejected, or failed before any package was published, and nothing new is pending
+  on `main`:** run the `release` workflow by hand from `main` and approve `publish`.
 - **The same, but a new changeset has landed on `main` since:** a manual run no longer reaches
   `publish`. Re-run the original run from its page under Actions. A re-run plans at that run's own
   commit, where nothing was pending. Do not re-run an old run once a newer version of one of its
   packages is on npm: it would publish the older one as `latest`.
-- **A publish stopped part way:** re-run the same way; `changeset publish` publishes the rest and
-  skips what is on npm. The release step can then fail, because the re-run published fewer packages
-  than the publish run lists. Create the release with one manual run afterwards.
+- **A publish stopped part way:** re-run the original run from its page under Actions. Do not start a
+  manual run: when `main` has moved, it would tag the second package on another commit, and the
+  recovery step then refuses because the tags "point at different commits". The re-run publishes the
+  rest and skips what is on npm. Its release step can then fail, because it published fewer packages
+  than the publish run lists. Once every package is published, create the release as in the next
+  item.
 - **Everything is published but the GitHub release is missing:** run the workflow by hand from `main`
   and approve `publish`. It creates the release of the newest publish run when every per-package tag
   of it exists, and does nothing when the release is already there. With a changeset pending on
   `main`, a manual run does not get there: on an up to date `main` with the tags fetched, run
   `bun run build` and `bun run release-notes release --recover` (needs `gh auth login`).
+
+## npm
+
+Publishing uses npm trusted publishing (OIDC). There is no npm token in this repository. Each
+package needs a trusted publisher on npmjs.com: repository `noctcore/harness`, workflow
+`release.yml`, environment `release`. A new package name has to exist on npm before a trusted
+publisher can be added, so its first version is created with a placeholder publish.
 
 ### Owner steps: bind the trusted publishers to `release`
 
